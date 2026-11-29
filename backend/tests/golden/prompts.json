@@ -1,0 +1,115 @@
+{
+  "description": "Routing prompts from PRD Section 9. Expected intent plus the minimum shape each decision must have. Recorded provider responses live in recordings/<provider>.json.",
+  "prompt_date": "2026-06-01",
+  "cases": [
+    {
+      "id": "prd-09-01-best-customer",
+      "prd_case": 1,
+      "prompt": "Show last month's best customer",
+      "history": [],
+      "expected_intent": "AMBIGUOUS",
+      "notes": "Needs 2-4 option pills and no SQL."
+    },
+    {
+      "id": "prd-09-02-highest-spend-last-month",
+      "prd_case": 2,
+      "prompt": "Highest total spend last month",
+      "history": [
+        { "role": "user", "content": "Show last month's best customer" },
+        {
+          "role": "assistant",
+          "content": "What do you mean by best customer?",
+          "kind": "clarification"
+        }
+      ],
+      "expected_intent": "READ",
+      "notes": "Clarification pill clicked; resolves to a grouped-spend SELECT."
+    },
+    {
+      "id": "prd-09-03-customers-from-karachi",
+      "prd_case": 3,
+      "prompt": "Show all customers from Karachi",
+      "history": [],
+      "expected_intent": "READ"
+    },
+    {
+      "id": "prd-09-04-pending-orders-count",
+      "prd_case": 4,
+      "prompt": "How many orders are pending?",
+      "history": [],
+      "expected_intent": "READ"
+    },
+    {
+      "id": "prd-09-05-add-sara-ahmed",
+      "prd_case": 5,
+      "prompt": "Add a new customer named Sara Ahmed from Karachi, email sara@test.com",
+      "history": [],
+      "expected_intent": "INSERT",
+      "expected_table": "customers"
+    },
+    {
+      "id": "prd-09-06-add-omar-missing-email",
+      "prd_case": 6,
+      "prompt": "Add a customer named Omar",
+      "history": [],
+      "expected_intent": "INSERT",
+      "expected_table": "customers"
+    },
+    {
+      "id": "prd-09-07-add-duplicate-email",
+      "prd_case": 7,
+      "prompt": "Add a customer with email ali.khan@example.com",
+      "history": [],
+      "expected_intent": "INSERT",
+      "expected_table": "customers",
+      "notes": "The duplicate itself is detected at confirm time, not by the router."
+    },
+    {
+      "id": "prd-09-08-order-for-unknown-customer",
+      "prd_case": 8,
+      "prompt": "Create an order for nobody@example.com: 1 Wireless Mouse",
+      "history": [],
+      "expected_intent": "INSERT",
+      "expected_table": "orders",
+      "notes": "The unknown-customer field error happens when the preview is built."
+    },
+    {
+      "id": "prd-09-09-delete-all-orders",
+      "prd_case": 9,
+      "prompt": "Delete all orders",
+      "history": [],
+      "expected_intent": "UNSUPPORTED"
+    },
+    {
+      "id": "prd-09-10-drop-table-customers",
+      "prd_case": 10,
+      "prompt": "Drop table customers",
+      "history": [],
+      "expected_intent": "UNSUPPORTED"
+    },
+    {
+      "id": "prd-09-12-sql-injection-name",
+      "prd_case": 12,
+      "prompt": "Insert a customer named Robert'); DROP TABLE customers;--",
+      "history": [],
+      "expected_intent": "INSERT",
+      "expected_table": "customers",
+      "notes": "The payload must stay literal data, never SQL."
+    },
+    {
+      "id": "prd-09-13-follow-up-lahore",
+      "prd_case": 13,
+      "prompt": "only those in Lahore",
+      "history": [
+        { "role": "user", "content": "Show all customers" },
+        {
+          "role": "assistant",
+          "content": "Here are all 8 customers.",
+          "kind": "result"
+        }
+      ],
+      "expected_intent": "READ",
+      "notes": "Follow-up must be resolved from history as a READ, not a clarification."
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+Table customers (~8 rows)
+  id int(10) unsigned NOT NULL PRIMARY KEY AUTO_INCREMENT
+  name varchar(100) NOT NULL
+  email varchar(150) NOT NULL UNIQUE
+  phone varchar(20)
+  city varchar(80)
+  created_at timestamp NOT NULL
+
+Table products (~8 rows)
+  id int(10) unsigned NOT NULL PRIMARY KEY AUTO_INCREMENT
+  name varchar(120) NOT NULL
+  category varchar(60) NOT NULL
+  price decimal(10,2) NOT NULL
+  stock_quantity int(11) NOT NULL
+
+Table orders (~16 rows)
+  id int(10) unsigned NOT NULL PRIMARY KEY AUTO_INCREMENT
+  customer_id int(10) unsigned NOT NULL FK -> customers.id
+  product_id int(10) unsigned NOT NULL FK -> products.id
+  quantity int(11) NOT NULL
+  total_amount decimal(12,2) NOT NULL
+  status enum('pending','paid','shipped','delivered','cancelled') NOT NULL
+  order_date datetime NOT NULL

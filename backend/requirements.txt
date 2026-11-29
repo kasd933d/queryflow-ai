@@ -1,0 +1,15 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pydantic-settings>=2.3
+python-dotenv>=1.0
+sqlalchemy>=2.0
+pymysql>=1.1
+cryptography>=42
+sqlglot>=25.0
+slowapi>=0.1.9
+httpx>=0.27
+google-genai>=1.0
+openai>=1.40
+groq>=0.9
+pytest>=8.0

@@ -1,0 +1,60 @@
+-- QueryFlow AI — database schema (MySQL 8.0)
+-- Usage: mysql -u root -p < db/schema.sql
+
+CREATE DATABASE IF NOT EXISTS queryflow CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE queryflow;
+
+CREATE TABLE customers (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  email VARCHAR(150) NOT NULL,
+  phone VARCHAR(20) NULL,
+  city VARCHAR(80) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_customers_email (email),
+  KEY idx_customers_city (city)
+) ENGINE=InnoDB;
+
+CREATE TABLE products (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  category VARCHAR(60) NOT NULL,
+  price DECIMAL(10,2) NOT NULL CHECK (price > 0),
+  stock_quantity INT NOT NULL DEFAULT 0 CHECK (stock_quantity >= 0),
+  KEY idx_products_category (category)
+) ENGINE=InnoDB;
+
+CREATE TABLE orders (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  customer_id INT UNSIGNED NOT NULL,
+  product_id INT UNSIGNED NOT NULL,
+  quantity INT NOT NULL CHECK (quantity > 0),
+  total_amount DECIMAL(12,2) NOT NULL,
+  status ENUM('pending','paid','shipped','delivered','cancelled') NOT NULL DEFAULT 'pending',
+  order_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id) REFERENCES customers(id),
+  CONSTRAINT fk_orders_product FOREIGN KEY (product_id) REFERENCES products(id),
+  KEY idx_orders_date (order_date),
+  KEY idx_orders_status (status)
+) ENGINE=InnoDB;
+
+CREATE TABLE insert_idempotency (
+  idempotency_key VARCHAR(128) NOT NULL,
+  target_table VARCHAR(64) NOT NULL,
+  payload_hash CHAR(64) NOT NULL,
+  response JSON NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at DATETIME NOT NULL,
+  PRIMARY KEY (idempotency_key, target_table),
+  KEY idx_idempotency_expires (expires_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE ai_audit_logs (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_prompt TEXT NOT NULL,
+  intent_type ENUM('AMBIGUOUS','READ','INSERT','UNSUPPORTED') NOT NULL,
+  generated_sql TEXT NULL,
+  execution_status ENUM('SUCCESS','FAILED','BLOCKED','CLARIFICATION','PENDING_CONFIRMATION','CANCELLED','EXPIRED') NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_audit_created (created_at)
+) ENGINE=InnoDB;
