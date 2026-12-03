@@ -81,8 +81,17 @@ def execute_insert(
         idempotency_store.release(payload.idempotency_key, claims.table, payload.values)
         raise
 
+    body = {
+        "status": "SUCCESS",
+        "inserted_id": result["inserted_id"],
+        "target_table": result["target_table"],
+        "record": result["record"],
+        "executed_sql": result["executed_sql"],
+        "audit_log_id": 0,
+    }
+
     try:
-        audit_id = log_action(
+        body["audit_log_id"] = log_action(
             f"Confirmed insert into {claims.table}",
             "INSERT",
             AuditStatus.SUCCESS,
@@ -93,28 +102,10 @@ def execute_insert(
         # The row is already committed. Remember the response anyway so a retry
         # cannot insert a second row just because the audit write failed.
         idempotency_store.complete(
-            payload.idempotency_key,
-            claims.table,
-            payload.values,
-            {
-                "status": "SUCCESS",
-                "inserted_id": result["inserted_id"],
-                "target_table": result["target_table"],
-                "record": result["record"],
-                "executed_sql": result["executed_sql"],
-                "audit_log_id": 0,
-            },
+            payload.idempotency_key, claims.table, payload.values, body
         )
         raise
 
-    body = {
-        "status": "SUCCESS",
-        "inserted_id": result["inserted_id"],
-        "target_table": result["target_table"],
-        "record": result["record"],
-        "executed_sql": result["executed_sql"],
-        "audit_log_id": audit_id,
-    }
     idempotency_store.complete(
         payload.idempotency_key, claims.table, payload.values, body
     )

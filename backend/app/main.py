@@ -19,7 +19,7 @@ from .limiter import limiter
 from .routes import auth, chat, health, insert, logs, schema
 
 logging.basicConfig(
-    level=logging.INFO if not settings.is_development else logging.DEBUG,
+    level=logging.DEBUG if settings.is_development else logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("queryflow")
@@ -33,15 +33,6 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Accept", "Authorization"],
-    max_age=600,
-)
 
 
 @app.middleware("http")
@@ -68,6 +59,19 @@ async def harden_responses(request: Request, call_next):
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# Added after `harden_responses` so CORS is the outermost layer: a request rejected
+# above (for example an oversized body) still carries the headers a browser needs
+# to read the error. `Accept` is CORS-safelisted and needs no entry here.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+    max_age=600,
+)
 
 
 def _redact(message: str) -> str:

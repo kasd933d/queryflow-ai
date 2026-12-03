@@ -101,11 +101,9 @@ class Settings(BaseSettings):
         }
 
     def provider_configured(self, provider: str) -> bool:
-        key = self.api_keys.get(provider, "") or ""
         # Placeholder values shipped in .env.example do not count as configured.
-        if not key or key.startswith("your-"):
-            return False
-        return True
+        key = (self.api_keys.get(provider) or "").strip()
+        return bool(key) and not key.startswith("your-")
 
 
 @lru_cache

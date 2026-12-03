@@ -522,3 +522,15 @@ def test_cors_preflight_allows_the_authorization_header():
 
     assert response.status_code == 200
     assert "authorization" in response.headers["access-control-allow-headers"].lower()
+
+
+def test_request_rejected_before_the_handler_is_still_readable_cross_origin():
+    """CORS sits outside the body-size guard, so a browser can read the 413."""
+    response = TestClient(app).post(
+        "/api/chat",
+        headers={"Origin": "http://localhost:5173", "Content-Type": "application/json"},
+        content=b"x" * (64 * 1024 + 1),
+    )
+
+    assert response.status_code == 413
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:5173"
