@@ -507,3 +507,18 @@ def test_login_rejects_bad_credentials(monkeypatch):
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "INVALID_CREDENTIALS"
+
+
+def test_cors_preflight_allows_the_authorization_header():
+    """The SPA sends a bearer token on every call; preflight must accept it."""
+    response = TestClient(app).options(
+        "/api/schema",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "authorization" in response.headers["access-control-allow-headers"].lower()

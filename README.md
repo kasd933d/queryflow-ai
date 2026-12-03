@@ -170,7 +170,9 @@ per prompt; the insert prompt only creates a preview, so seed data is not change
 - Idempotency for `POST /api/execute-insert` lives in MySQL (`insert_idempotency`, 1-hour TTL), so
   dedupe survives restarts and works across uvicorn workers. A row holds the idempotency key, the
   target table, a SHA-256 of the confirmed values and the stored response: an exact replay returns
-  that response, while the same key with different values is `409 IDEMPOTENCY_CONFLICT`. Each preview
+  that response. A confirmation whose values no longer match the preview is refused with
+  `403 PREVIEW_VALUES_MISMATCH` before the store is consulted, and a key reused with a different
+  payload is `409 IDEMPOTENCY_CONFLICT`. Each preview
   card generates one key and reuses it on retries. Existing installs must create the table (see
   `db/schema.sql`) and grant `qf_writer` `SELECT, INSERT, UPDATE, DELETE` on it.
 - `insert_idempotency` is internal bookkeeping: it is never shown in `/api/schema` and never appears

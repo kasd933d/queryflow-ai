@@ -26,6 +26,7 @@ from app.db import health_check
 from app.main import app
 from app.schemas import AuditStatus, Intent
 from app.services.audit import log_action
+from app.services.auth import create_session_token
 from app.services.insert_guard import build_preview
 
 PROMPT = "Live test: add an order for ali.khan@example.com: 3 Wireless Mouse"
@@ -62,6 +63,12 @@ def live_db():
     engine.dispose()
 
 
+def _signed_client() -> TestClient:
+    """Every insert route requires a session, so sign a test user in."""
+    token, _ = create_session_token(1, "live-test")
+    return TestClient(app, headers={"Authorization": f"Bearer {token}"})
+
+
 def _order_count(connection) -> int:
     return int(connection.exec_driver_sql("SELECT COUNT(*) FROM orders").scalar() or 0)
 
@@ -77,10 +84,14 @@ def _cleanup(engine, order_id, audit_ids: list[int], idempotency_key: str) -> No
         connection.exec_driver_sql(
             f"DELETE FROM ai_audit_logs WHERE id IN ({placeholders})", tuple(audit_ids)
         )
+        # The mismatch path audits a BLOCKED row without returning its id.
+        connection.exec_driver_sql(
+            "DELETE FROM ai_audit_logs WHERE app_user = %s", ("live-test",)
+        )
 
 
 def test_confirmed_order_insert_writes_one_row_with_computed_total(live_db):
-    client = TestClient(app)
+    client = _signed_client()
     idempotency_key = str(uuid.uuid4())
     values = {
         "customer_email": CUSTOMER_EMAIL,
@@ -169,10 +180,11 @@ def test_confirmed_order_insert_writes_one_row_with_computed_total(live_db):
         assert replay.status_code == 201
         assert replay.json() == body
 
-        # the same key with different values is rejected before any write
+        # the preview token binds the values the user reviewed, so a changed
+        # value is refused (and audited as BLOCKED) before any write
         conflict = confirm({**values, "quantity": QUANTITY + 1})
-        assert conflict.status_code == 409
-        assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+        assert conflict.status_code == 403
+        assert conflict.json()["error"]["code"] == "PREVIEW_VALUES_MISMATCH"
 
         with live_db.connect() as connection:
             assert _order_count(connection) == before_count + 1
@@ -199,7 +211,7 @@ def test_confirmed_order_insert_writes_one_row_with_computed_total(live_db):
 
 
 def test_duplicate_customer_email_is_rejected_without_writing(live_db):
-    client = TestClient(app)
+    client = _signed_client()
     idempotency_key = str(uuid.uuid4())
     values = {"name": "Ali Khan Copy", "email": CUSTOMER_EMAIL}
 
