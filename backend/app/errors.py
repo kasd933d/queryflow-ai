@@ -51,3 +51,7 @@ class SqlExecutionError(RuntimeError):
 
 class PreviewTokenError(RuntimeError):
     """Preview token is missing, tampered with, or expired."""
+
+
+class AuthError(RuntimeError):
+    """A session token is missing, tampered with, or expired."""

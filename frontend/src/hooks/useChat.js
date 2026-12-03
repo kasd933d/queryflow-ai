@@ -188,6 +188,9 @@ export function useChat({ provider, model, onActivity } = {}) {
     }
   }, []);
 
+  // Re-asking a failed chat turn sends no idempotency key: a chat turn never
+  // wrote a row, and it returns a fresh preview (with its own key) if the intent
+  // was an insert. Only the Preview Card's confirm carry an idempotency key.
   const retryLast = useCallback(() => {
     send(stateRef.current.lastUserMessage);
   }, [send]);

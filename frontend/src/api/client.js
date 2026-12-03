@@ -8,6 +8,38 @@ function defaultBaseUrl() {
 }
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL || defaultBaseUrl()).replace(/\/+$/, '');
+const SESSION_KEY = 'queryflow-session';
+
+function readStoredToken() {
+  try {
+    return window.localStorage.getItem(SESSION_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+let sessionToken = readStoredToken();
+let unauthorizedHandler = null;
+
+/** Store (or clear) the session token used for every request. */
+export function setSessionToken(token) {
+  sessionToken = token || null;
+  try {
+    if (token) window.localStorage.setItem(SESSION_KEY, token);
+    else window.localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Private-mode storage failures only cost a reload-to-sign-in.
+  }
+}
+
+export function getSessionToken() {
+  return sessionToken;
+}
+
+/** Called once when the server rejects the session, so the UI can sign out. */
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = handler;
+}
 
 export class ApiError extends Error {
   constructor(message, { code = 'NETWORK_ERROR', status = 0, fields = {} } = {}) {
@@ -20,11 +52,15 @@ export class ApiError extends Error {
 }
 
 async function request(path, { method = 'GET', body, signal } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (body) headers['Content-Type'] = 'application/json';
+  if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
+
   let response;
   try {
     response = await fetch(`${BASE_URL}${path}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
+      headers,
       body: body ? JSON.stringify(body) : undefined,
       signal,
     });
@@ -47,6 +83,7 @@ async function request(path, { method = 'GET', body, signal } = {}) {
 
   if (!response.ok) {
     const detail = payload && payload.error ? payload.error : {};
+    if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
     throw new ApiError(detail.message || `The server returned ${response.status}.`, {
       code: detail.code || 'INTERNAL_ERROR',
       status: response.status,
@@ -59,6 +96,9 @@ async function request(path, { method = 'GET', body, signal } = {}) {
 
 export const api = {
   baseUrl: BASE_URL,
+  login: ({ username, password }) =>
+    request('/api/auth/login', { method: 'POST', body: { username, password } }),
+  me: (options) => request('/api/auth/me', options),
   getHealth: (options) => request('/api/health', options),
   getModels: (options) => request('/api/models', options),
   getSchema: ({ force = false } = {}, options = {}) =>

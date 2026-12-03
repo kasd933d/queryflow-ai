@@ -49,12 +49,23 @@ CREATE TABLE insert_idempotency (
   KEY idx_idempotency_expires (expires_at)
 ) ENGINE=InnoDB;
 
+CREATE TABLE app_users (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(64) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_app_users_username (username)
+) ENGINE=InnoDB;
+
 CREATE TABLE ai_audit_logs (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_prompt TEXT NOT NULL,
   intent_type ENUM('AMBIGUOUS','READ','INSERT','UNSUPPORTED') NOT NULL,
   generated_sql TEXT NULL,
   execution_status ENUM('SUCCESS','FAILED','BLOCKED','CLARIFICATION','PENDING_CONFIRMATION','CANCELLED','EXPIRED') NOT NULL,
+  app_user VARCHAR(64) NOT NULL DEFAULT 'system',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY idx_audit_created (created_at)
+  KEY idx_audit_created (created_at),
+  KEY idx_audit_user (app_user, id)
 ) ENGINE=InnoDB;

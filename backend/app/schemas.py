@@ -187,6 +187,11 @@ class CancelInsertRequest(BaseModel):
     preview_id: str = Field(min_length=10, max_length=2048)
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=200)
+
+
 # --------------------------------------------------------------------------
 # Preview / result payloads
 # --------------------------------------------------------------------------

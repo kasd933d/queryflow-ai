@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from ..config import settings
 from ..db import health_check
 from ..llm.base import provider_catalog
+from ..services.auth import SessionUser, require_user
 
 router = APIRouter(tags=["system"])
 
@@ -24,7 +25,7 @@ def health() -> dict:
 
 
 @router.get("/models")
-def models() -> dict:
+def models(user: SessionUser = Depends(require_user)) -> dict:  # noqa: ARG001
     catalog = provider_catalog()
     configured = [provider for provider in catalog if provider["configured"]]
 

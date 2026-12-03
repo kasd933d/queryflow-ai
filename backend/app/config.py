@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     history_max_messages: int = 10
     rate_limit_per_minute: int = 30
     audit_retention_days: int = 90
+    session_ttl_minutes: int = 720
 
     # ---- derived helpers -------------------------------------------------
     @property

@@ -56,7 +56,7 @@ def audits(monkeypatch):
     """Replace the audit writer with an in-memory recorder."""
     recorded: list[tuple[str, str, str]] = []
 
-    def fake_log_action(prompt, intent, status, generated_sql=None):  # noqa: ARG001
+    def fake_log_action(prompt, intent, status, generated_sql=None, actor="system"):  # noqa: ARG001
         intent_value = intent.value if isinstance(intent, Intent) else str(intent)
         status_value = status.value if isinstance(status, AuditStatus) else str(status)
         recorded.append((prompt, intent_value, status_value))

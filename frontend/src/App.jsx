@@ -5,6 +5,8 @@ import SchemaExplorer from './components/SchemaExplorer.jsx';
 import SamplePrompts from './components/SamplePrompts.jsx';
 import ChatWorkspace from './components/ChatWorkspace.jsx';
 import AuditPanel from './components/AuditPanel.jsx';
+import LoginScreen from './components/LoginScreen.jsx';
+import { useAuth } from './hooks/useAuth.js';
 import { useTheme } from './hooks/useTheme.js';
 import { useHealth } from './hooks/useHealth.js';
 import { useModels } from './hooks/useModels.js';
@@ -12,7 +14,7 @@ import { useSchema } from './hooks/useSchema.js';
 import { useLogs } from './hooks/useLogs.js';
 import { useChat } from './hooks/useChat.js';
 
-export default function App() {
+function Workspace({ user, onSignOut }) {
   const { theme, toggle } = useTheme();
   const health = useHealth();
   const models = useModels();
@@ -65,6 +67,8 @@ export default function App() {
         auditOpen={auditOpen}
         onToggleAudit={() => setAuditOpen((value) => !value)}
         onToggleSidebar={() => setSidebarOpen(true)}
+        user={user}
+        onSignOut={onSignOut}
       />
 
       <div className="flex min-h-0 flex-1">
@@ -135,4 +139,12 @@ export default function App() {
       </div>
     </div>
   );
+}
+
+export default function App() {
+  const auth = useAuth();
+
+  if (!auth.session) return <LoginScreen onLogin={auth.login} />;
+
+  return <Workspace user={auth.session.user} onSignOut={auth.logout} />;
 }

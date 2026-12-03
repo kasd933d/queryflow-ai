@@ -16,7 +16,7 @@ from .config import settings
 from .db import DatabaseUnavailable
 from .errors import ApiError, LlmError
 from .limiter import limiter
-from .routes import chat, health, insert, logs, schema
+from .routes import auth, chat, health, insert, logs, schema
 
 logging.basicConfig(
     level=logging.INFO if not settings.is_development else logging.DEBUG,
@@ -165,6 +165,7 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
     )
 
 
+app.include_router(auth.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(insert.router, prefix="/api")
 app.include_router(schema.router, prefix="/api")

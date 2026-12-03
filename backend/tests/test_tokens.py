@@ -7,7 +7,8 @@ import pytest
 from app.config import settings
 from app.errors import PreviewTokenError
 from app.services.idempotency import canonical_payload, payload_hash
-from app.services.tokens import create_preview_token, verify_preview_token
+from app.schemas import InsertField
+from app.services.tokens import anchored_values, create_preview_token, verify_preview_token
 
 
 def test_token_roundtrip():
@@ -66,6 +67,39 @@ def test_token_uses_configured_ttl(monkeypatch):
     token, _ = create_preview_token("customers", 5)
     with pytest.raises(PreviewTokenError):
         verify_preview_token(token)
+
+
+def test_token_binds_the_values_the_preview_showed():
+    previewed = {"name": "Zainab Khan", "email": "zainab@example.com", "quantity": 3}
+    token, _ = create_preview_token("orders", 3, previewed)
+
+    claims = verify_preview_token(token)
+
+    assert claims.anchored_columns == ("email", "name", "quantity")
+    assert claims.matches(previewed)
+    assert claims.matches({**previewed, "quantity": "3"})
+    # filling a blank field is allowed: the card exists to complete the record
+    assert claims.matches({**previewed, "status": "pending"})
+
+
+def test_token_does_not_match_changed_values():
+    previewed = {"name": "Zainab Khan", "email": "zainab@example.com"}
+    token, _ = create_preview_token("customers", 3, previewed)
+    claims = verify_preview_token(token)
+
+    assert not claims.matches({"name": "Zainab Khan", "email": "attacker@example.com"})
+    assert not claims.matches({"name": "Someone Else", "email": "zainab@example.com"})
+    assert not claims.matches({})
+
+
+def test_anchored_values_skip_read_only_and_blank_fields():
+    fields = [
+        InsertField(column="name", label="Name", sql_type="VARCHAR(120)", value="Ayesha"),
+        InsertField(column="city", label="City", sql_type="VARCHAR(60)", value=None),
+        InsertField(column="id", label="ID", sql_type="INT", value=7, read_only=True),
+    ]
+
+    assert anchored_values(fields) == {"name": "Ayesha"}
 
 
 def test_canonical_payload_is_stable_json():

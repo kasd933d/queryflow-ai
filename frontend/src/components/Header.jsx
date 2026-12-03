@@ -1,4 +1,4 @@
-import { Database, History, Menu, Moon, RefreshCw, Sparkles, Sun } from 'lucide-react';
+import { Database, History, LogOut, Menu, Moon, RefreshCw, Sparkles, Sun } from 'lucide-react';
 
 function Disconnected({ onRetry }) {
   return (
@@ -67,6 +67,8 @@ export default function Header({
   auditOpen,
   onToggleAudit,
   onToggleSidebar,
+  user,
+  onSignOut,
 }) {
   const providers = catalog?.providers || [];
   const activeProvider = providers.find((provider) => provider.id === selection.provider);
@@ -141,6 +143,22 @@ export default function Header({
             </option>
           ))}
         </select>
+
+        {user?.username && (
+          <span className="hidden max-w-[8rem] truncate text-xs text-slate-600 dark:text-slate-300 sm:inline" title={user.username}>
+            {user.username}
+          </span>
+        )}
+
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="qf-icon-button"
+          aria-label="Sign out"
+          title="Sign out"
+        >
+          <LogOut size={18} />
+        </button>
 
         <button
           type="button"

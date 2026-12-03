@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ..errors import ApiError, PreviewTokenError
 from ..limiter import limiter, rate_limit_rule
 from ..schemas import AuditStatus, CancelInsertRequest, ExecuteInsertRequest
 from ..services.audit import log_action
+from ..services.auth import SessionUser, require_user
 from ..services.idempotency import idempotency_store
 from ..services.insert_guard import perform_insert
 from ..services.schema_service import invalidate_schema_cache
@@ -17,7 +18,7 @@ from ..services.tokens import verify_preview_token
 router = APIRouter(tags=["insert"])
 
 
-def _claims_or_410(token: str, prompt: str, intent_table: str | None = None):
+def _claims_or_410(token: str, prompt: str, actor: str, intent_table: str | None = None):
     try:
         return verify_preview_token(token)
     except PreviewTokenError as exc:
@@ -27,16 +28,22 @@ def _claims_or_410(token: str, prompt: str, intent_table: str | None = None):
             "INSERT",
             AuditStatus.EXPIRED,
             f"Preview for {intent_table}" if intent_table else None,
+            actor=actor,
         )
         raise ApiError(410, "PREVIEW_EXPIRED", str(exc)) from exc
 
 
 @router.post("/execute-insert", status_code=201)
 @limiter.limit(rate_limit_rule())
-def execute_insert(request: Request, payload: ExecuteInsertRequest):  # noqa: ARG001
+def execute_insert(
+    request: Request,  # noqa: ARG001
+    payload: ExecuteInsertRequest,
+    user: SessionUser = Depends(require_user),
+):
     claims = _claims_or_410(
         payload.preview_id,
         f"Confirmed insert into {payload.target_table}",
+        user.username,
         payload.target_table,
     )
 
@@ -45,6 +52,20 @@ def execute_insert(request: Request, payload: ExecuteInsertRequest):  # noqa: AR
             403,
             "TABLE_NOT_ALLOWED",
             "This preview belongs to a different table and cannot be confirmed here.",
+        )
+
+    if not claims.matches(payload.values):
+        # A token issued for one preview must never authorize other data.
+        log_action(
+            f"Rejected insert confirmation for {claims.table}: values changed after the preview",
+            "INSERT",
+            AuditStatus.BLOCKED,
+            actor=user.username,
+        )
+        raise ApiError(
+            403,
+            "PREVIEW_VALUES_MISMATCH",
+            "These values no longer match the preview. Ask again for a fresh preview.",
         )
 
     cached = idempotency_store.claim(
@@ -66,6 +87,7 @@ def execute_insert(request: Request, payload: ExecuteInsertRequest):  # noqa: AR
             "INSERT",
             AuditStatus.SUCCESS,
             result["executed_sql"],
+            actor=user.username,
         )
     except Exception:
         # The row is already committed. Remember the response anyway so a retry
@@ -101,11 +123,14 @@ def execute_insert(request: Request, payload: ExecuteInsertRequest):  # noqa: AR
 
 
 @router.post("/cancel-insert")
-def cancel_insert(payload: CancelInsertRequest) -> dict:
-    claims = _claims_or_410(payload.preview_id, "Cancelled insert preview")
+def cancel_insert(
+    payload: CancelInsertRequest, user: SessionUser = Depends(require_user)
+) -> dict:
+    claims = _claims_or_410(payload.preview_id, "Cancelled insert preview", user.username)
     audit_id = log_action(
         f"Cancelled insert preview for {claims.table}",
         "INSERT",
         AuditStatus.CANCELLED,
+        actor=user.username,
     )
     return {"status": "CANCELLED", "audit_log_id": audit_id}

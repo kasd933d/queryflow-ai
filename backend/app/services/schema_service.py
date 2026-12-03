@@ -14,7 +14,7 @@ ALLOWED_TABLES = ("customers", "products", "orders")
 AUDIT_TABLE = "ai_audit_logs"
 SYSTEM_TABLES = (AUDIT_TABLE,)
 # Internal bookkeeping that no user or model should see or query.
-HIDDEN_TABLES = ("insert_idempotency",)
+HIDDEN_TABLES = ("insert_idempotency", "app_users")
 CACHE_TTL_SECONDS = 60
 
 logger = logging.getLogger(__name__)

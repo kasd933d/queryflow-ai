@@ -90,12 +90,14 @@ def _attempt_self_correction(
 
 
 def _run_read(
-    payload: ChatRequest, decision: AIDecision, provider, model: str
+    payload: ChatRequest, decision: AIDecision, provider, model: str, actor: str
 ) -> dict[str, Any]:
     try:
         guarded = sql_guard.validate(decision.sql_query, decision.sql_params)
     except SqlGuardError:
-        audit_id = log_action(payload.message, Intent.READ, AuditStatus.BLOCKED, decision.sql_query)
+        audit_id = log_action(
+            payload.message, Intent.READ, AuditStatus.BLOCKED, decision.sql_query, actor=actor
+        )
         return _error_result(decision, BLOCKED_MESSAGE, "QUERY_BLOCKED", audit_id)
 
     try:
@@ -107,7 +109,11 @@ def _run_read(
             )
             if corrected is not None:
                 audit_id = log_action(
-                    payload.message, Intent.READ, AuditStatus.SUCCESS, corrected.executed_sql
+                    payload.message,
+                    Intent.READ,
+                    AuditStatus.SUCCESS,
+                    corrected.executed_sql,
+                    actor=actor,
                 )
                 return {
                     "status": "RESULT",
@@ -116,10 +122,14 @@ def _run_read(
                     "result": _result_payload(corrected, self_corrected=True),
                     "audit_log_id": audit_id,
                 }
-        audit_id = log_action(payload.message, Intent.READ, AuditStatus.FAILED, decision.sql_query)
+        audit_id = log_action(
+            payload.message, Intent.READ, AuditStatus.FAILED, decision.sql_query, actor=actor
+        )
         return _error_result(decision, QUERY_FAILED_MESSAGE, "QUERY_FAILED", audit_id)
 
-    audit_id = log_action(payload.message, Intent.READ, AuditStatus.SUCCESS, executed.executed_sql)
+    audit_id = log_action(
+        payload.message, Intent.READ, AuditStatus.SUCCESS, executed.executed_sql, actor=actor
+    )
     return {
         "status": "RESULT",
         "decision": _decision_json(decision),
@@ -129,10 +139,14 @@ def _run_read(
     }
 
 
-def _run_insert(payload: ChatRequest, decision: AIDecision) -> dict[str, Any]:
+def _run_insert(payload: ChatRequest, decision: AIDecision, actor: str) -> dict[str, Any]:
     table = decision.target_table or ""
     audit_id = log_action(
-        payload.message, Intent.INSERT, AuditStatus.PENDING_CONFIRMATION, decision.sql_query
+        payload.message,
+        Intent.INSERT,
+        AuditStatus.PENDING_CONFIRMATION,
+        decision.sql_query,
+        actor=actor,
     )
     preview = insert_guard.build_preview(table, decision.parsed_insert_data, audit_id)
 
@@ -151,8 +165,11 @@ def _run_insert(payload: ChatRequest, decision: AIDecision) -> dict[str, Any]:
     }
 
 
-def handle_chat(payload: ChatRequest) -> dict[str, Any]:
-    """Full request flow. Raises LlmError / DatabaseUnavailable for HTTP mapping."""
+def handle_chat(payload: ChatRequest, actor: str = "system") -> dict[str, Any]:
+    """Full request flow. Raises LlmError / DatabaseUnavailable for HTTP mapping.
+
+    `actor` is the signed-in username and is recorded on every audit row.
+    """
     provider = get_provider(payload.provider)
     model = provider.resolve_model(payload.model)
 
@@ -168,7 +185,9 @@ def handle_chat(payload: ChatRequest) -> dict[str, Any]:
     decision = provider.generate_decision(system_prompt, messages, model)
 
     if decision.intent == Intent.AMBIGUOUS:
-        audit_id = log_action(payload.message, Intent.AMBIGUOUS, AuditStatus.CLARIFICATION)
+        audit_id = log_action(
+            payload.message, Intent.AMBIGUOUS, AuditStatus.CLARIFICATION, actor=actor
+        )
         question = decision.clarification_question or ""
         return {
             "status": "CLARIFICATION_NEEDED",
@@ -178,7 +197,9 @@ def handle_chat(payload: ChatRequest) -> dict[str, Any]:
         }
 
     if decision.intent == Intent.UNSUPPORTED:
-        audit_id = log_action(payload.message, Intent.UNSUPPORTED, AuditStatus.BLOCKED)
+        audit_id = log_action(
+            payload.message, Intent.UNSUPPORTED, AuditStatus.BLOCKED, actor=actor
+        )
         return {
             "status": "UNSUPPORTED",
             "decision": _decision_json(decision),
@@ -187,9 +208,9 @@ def handle_chat(payload: ChatRequest) -> dict[str, Any]:
         }
 
     if decision.intent == Intent.INSERT:
-        return _run_insert(payload, decision)
+        return _run_insert(payload, decision, actor)
 
-    return _run_read(payload, decision, provider, model)
+    return _run_read(payload, decision, provider, model, actor)
 
 
 __all__ = ["handle_chat", "count_clarification_turns", "BLOCKED_MESSAGE"]

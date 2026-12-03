@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RotateCcw } from 'lucide-react';
 import { api } from '../api/client';
 import { Chip } from './Badges.jsx';
@@ -9,6 +9,18 @@ function newIdempotencyKey() {
     return crypto.randomUUID();
   }
   return `qf-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+// One key per preview, kept outside the component: a remount, a network failure
+// and another click on Confirm all resend the same key, so MySQL sees one insert.
+const idempotencyKeys = new Map();
+
+function idempotencyKeyFor(previewId) {
+  const existing = idempotencyKeys.get(previewId);
+  if (existing) return existing;
+  const key = newIdempotencyKey();
+  idempotencyKeys.set(previewId, key);
+  return key;
 }
 
 function initialValues(fields) {
@@ -35,7 +47,7 @@ export default function InsertPreviewCard({ preview, onRefresh, onAskAgain }) {
   const [insertedId, setInsertedId] = useState(null);
   const [banner, setBanner] = useState(null);
   const [showSql, setShowSql] = useState(false);
-  const idempotencyKey = useRef(newIdempotencyKey());
+  const idempotencyKey = idempotencyKeyFor(preview.preview_id);
 
   const clientErrors = validateFields(fields, values);
   const errors = { ...clientErrors, ...serverErrors };
@@ -61,7 +73,7 @@ export default function InsertPreviewCard({ preview, onRefresh, onAskAgain }) {
         preview_id: preview.preview_id,
         target_table: preview.target_table,
         values: editableValues(fields, values),
-        idempotency_key: idempotencyKey.current,
+        idempotency_key: idempotencyKey,
       });
       setState('saved');
       setInsertedId(response.inserted_id);

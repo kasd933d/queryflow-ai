@@ -7,6 +7,8 @@ CREATE USER IF NOT EXISTS 'qf_reader'@'%' IDENTIFIED BY 'REDACTED-reader-passwor
 GRANT SELECT ON queryflow.customers TO 'qf_reader'@'%';
 GRANT SELECT ON queryflow.products  TO 'qf_reader'@'%';
 GRANT SELECT ON queryflow.orders    TO 'qf_reader'@'%';
+-- Login only needs to read users; no app account may create or change one.
+GRANT SELECT ON queryflow.app_users TO 'qf_reader'@'%';
 
 CREATE USER IF NOT EXISTS 'qf_writer'@'%' IDENTIFIED BY 'REDACTED-writer-password';
 GRANT SELECT, INSERT ON queryflow.customers TO 'qf_writer'@'%';

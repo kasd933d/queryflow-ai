@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.errors import ApiError
 from app.main import app
 from app.routes import insert as insert_routes
+from app.services.auth import SessionUser, create_session_token
 from app.services.idempotency import payload_hash
 from app.services.tokens import create_preview_token
 
@@ -49,8 +50,15 @@ def fake_idempotency_store(monkeypatch):
 
 
 @pytest.fixture
-def client():
-    return TestClient(app)
+def auth_token():
+    token, _ = create_session_token(1, "tester")
+    return token
+
+
+@pytest.fixture
+def client(auth_token):
+    """Signed in: every data/spend/audit route requires a session."""
+    return TestClient(app, headers={"Authorization": f"Bearer {auth_token}"})
 
 
 @pytest.fixture
@@ -67,7 +75,7 @@ def patched_insert(monkeypatch):
             "executed_sql": f"INSERT INTO `{table}` (`name`) VALUES (%s)",
         }
 
-    def fake_log_action(prompt, intent, status, generated_sql=None):  # noqa: ARG001
+    def fake_log_action(prompt, intent, status, generated_sql=None, actor="system"):  # noqa: ARG001
         calls["audit"] += 1
         return 900 + calls["audit"]
 
@@ -167,6 +175,25 @@ def test_repeated_idempotency_key_does_not_insert_twice(client, patched_insert):
     assert patched_insert == {"insert": 1, "audit": 1}
 
 
+def test_retried_confirmation_with_anchored_token_inserts_one_row(client, patched_insert):
+    previewed = {"name": "Zainab Khan", "email": "zainab@example.com"}
+    token, _ = create_preview_token("customers", 7, previewed)
+    payload = {
+        "preview_id": token,
+        "target_table": "customers",
+        "values": previewed,
+        "idempotency_key": "idem-key-0009",
+    }
+
+    first = client.post("/api/execute-insert", json=payload)
+    retry = client.post("/api/execute-insert", json=payload)
+
+    assert first.status_code == 201
+    assert retry.status_code == 201
+    assert retry.json() == first.json()
+    assert patched_insert == {"insert": 1, "audit": 1}
+
+
 def test_same_idempotency_key_with_different_values_is_conflict(client, patched_insert):
     payload = {
         "preview_id": preview_token(),
@@ -218,6 +245,43 @@ def test_failed_insert_releases_the_idempotency_key(client, monkeypatch, fake_id
     assert retry.status_code == 201
     assert retry.json()["inserted_id"] == 51
     assert ("idem-key-0006", "customers") in fake_idempotency_store.rows
+
+
+def test_confirmation_matches_the_previewed_values(client, patched_insert):
+    previewed = {"name": "Zainab Khan", "email": "zainab@example.com"}
+    token, _ = create_preview_token("customers", 7, previewed)
+
+    response = client.post(
+        "/api/execute-insert",
+        json={
+            "preview_id": token,
+            "target_table": "customers",
+            "values": previewed,
+            "idempotency_key": "idem-key-0007",
+        },
+    )
+
+    assert response.status_code == 201
+    assert patched_insert == {"insert": 1, "audit": 1}
+
+
+def test_confirmation_with_changed_values_is_forbidden(client, patched_insert):
+    previewed = {"name": "Zainab Khan", "email": "zainab@example.com"}
+    token, _ = create_preview_token("customers", 7, previewed)
+
+    response = client.post(
+        "/api/execute-insert",
+        json={
+            "preview_id": token,
+            "target_table": "customers",
+            "values": {"name": "Someone Else", "email": "else@example.com"},
+            "idempotency_key": "idem-key-0008",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "PREVIEW_VALUES_MISMATCH"
+    assert patched_insert["insert"] == 0
 
 
 def test_expired_or_tampered_preview_returns_410(client, patched_insert):
@@ -335,3 +399,111 @@ def test_committed_insert_cannot_be_repeated_when_the_audit_write_fails(
     assert second.status_code == 201
     assert second.json()["inserted_id"] == 42
     assert calls["insert"] == 1
+
+
+# --------------------------------------------------------------------------
+# authentication and per-user scoping
+# --------------------------------------------------------------------------
+PROTECTED = [
+    ("get", "/api/schema", None),
+    ("get", "/api/logs", None),
+    ("get", "/api/models", None),
+    ("post", "/api/chat", {"message": "show all customers"}),
+    ("post", "/api/execute-insert", {"preview_id": "x" * 20}),
+    ("post", "/api/cancel-insert", {"preview_id": "x" * 20}),
+]
+
+
+@pytest.mark.parametrize("method,path,body", PROTECTED)
+def test_protected_endpoints_require_a_session(method, path, body):
+    anonymous = TestClient(app)
+
+    response = getattr(anonymous, method)(path, json=body) if body else getattr(anonymous, method)(path)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "AUTH_REQUIRED"
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_health_stays_public():
+    # A down database still answers; the point is that the request is not
+    # rejected by the session dependency before reaching the handler.
+    response = TestClient(app).get("/api/health")
+
+    assert response.status_code == 200
+    assert "status" in response.json()
+
+
+def test_tampered_session_token_is_rejected():
+    token, _ = create_session_token(1, "tester")
+    encoded, signature = token.rsplit(".", 1)
+    forged = TestClient(
+        app, headers={"Authorization": f"Bearer {encoded}.{'0' * len(signature)}"}
+    )
+
+    response = forged.get("/api/logs")
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "AUTH_INVALID"
+
+
+def test_logs_are_scoped_to_the_signed_in_user(client, monkeypatch):
+    from app.routes import logs as logs_routes
+
+    seen = {}
+
+    def fake_recent_logs(limit, offset, intent, status, actor):
+        seen.update(actor=actor, limit=limit)
+        return {"total": 0, "items": []}
+
+    monkeypatch.setattr(logs_routes, "recent_logs", fake_recent_logs)
+
+    response = client.get("/api/logs")
+
+    assert response.status_code == 200
+    assert seen["actor"] == "tester"
+
+
+def test_login_returns_a_token_for_valid_credentials(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.routes import auth as auth_routes
+
+    monkeypatch.setattr(
+        auth_routes,
+        "authenticate",
+        lambda username, password: SessionUser(
+            id=3,
+            username=username,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        ),
+    )
+
+    response = TestClient(app).post(
+        "/api/auth/login", json={"username": "sara", "password": "hunter22"}
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["user"] == {"id": 3, "username": "sara"}
+    assert body["token"]
+
+    # The issued token works on a protected route without re-entering a password.
+    me = TestClient(app, headers={"Authorization": f"Bearer {body['token']}"}).get(
+        "/api/auth/me"
+    )
+    assert me.status_code == 200
+    assert me.json()["user"]["username"] == "sara"
+
+
+def test_login_rejects_bad_credentials(monkeypatch):
+    from app.routes import auth as auth_routes
+
+    monkeypatch.setattr(auth_routes, "authenticate", lambda username, password: None)
+
+    response = TestClient(app).post(
+        "/api/auth/login", json={"username": "sara", "password": "wrong"}
+    )
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "INVALID_CREDENTIALS"

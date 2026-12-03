@@ -17,7 +17,7 @@ from ..db import DatabaseUnavailable, read_connection, write_connection
 from ..errors import ApiError
 from ..schemas import InsertField, InsertPreview
 from .sql_guard import serialize_value
-from .tokens import create_preview_token
+from .tokens import anchored_values, create_preview_token
 
 INSERTABLE_TABLES = ("customers", "products", "orders")
 ORDER_STATUSES = ["pending", "paid", "shipped", "delivered", "cancelled"]
@@ -528,7 +528,9 @@ def prepare_insert(table: str, data: dict[str, Any] | None) -> PreparedInsert:
 # --------------------------------------------------------------------------
 def build_preview(table: str, data: dict[str, Any] | None, audit_id: int) -> InsertPreview:
     prepared = prepare_insert(table, data)
-    token, expires_at = create_preview_token(table, audit_id)
+    token, expires_at = create_preview_token(
+        table, audit_id, anchored_values(prepared.fields)
+    )
     return InsertPreview(
         preview_id=token,
         target_table=table,  # type: ignore[arg-type]

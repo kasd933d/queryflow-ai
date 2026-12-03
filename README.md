@@ -24,13 +24,15 @@ cp .env.example .env            # then set APP_SECRET_KEY and at least one provi
 cd backend && python -m venv .venv
 .venv/Scripts/activate          # Windows; use `source .venv/bin/activate` on macOS/Linux
 pip install -r requirements.txt
+python scripts/create_user.py --username sara   # prompts for a password; one per person
 uvicorn app.main:app --reload   # http://localhost:8000
 
 # 3. Frontend (new terminal, from the project root)
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
-Open <http://localhost:5173>. The API docs are at <http://localhost:8000/docs>.
+Open <http://localhost:5173> and sign in with the account created above. The API docs are at
+<http://localhost:8000/docs>.
 
 ## Database accounts
 
@@ -38,7 +40,7 @@ Open <http://localhost:5173>. The API docs are at <http://localhost:8000/docs>.
 
 | Account | Rights | Used for |
 | --- | --- | --- |
-| `qf_reader` | `SELECT` on `customers`, `products`, `orders` only | every generated read query |
+| `qf_reader` | `SELECT` on `customers`, `products`, `orders`, plus `SELECT` on `app_users` for login | every generated read query, sign-in lookup |
 | `qf_writer` | `SELECT, INSERT` on the data tables; all rights on `insert_idempotency` | confirmed inserts, dedupe rows |
 | `qf_audit` | `SELECT, INSERT` on `ai_audit_logs` only | audit rows and `GET /api/logs` |
 
@@ -48,6 +50,46 @@ it, and a guard bug in the read path cannot reach the prompts. No account can `U
 `insert_idempotency` rows it claims and releases. The audit log lives in `ai_audit_logs` (`system: true` in
 the schema explorer). Grants are additive, so an existing install must also run
 `REVOKE SELECT ON queryflow.ai_audit_logs FROM 'qf_reader'@'%';` (and the same for `qf_writer`) once.
+
+## Sign-in and per-user identity
+
+The PRD lists multi-user authentication as a v1 non-goal; it was added at the owner's request because
+`/api/logs` serves prompts and `/api/execute-insert` writes rows. Every `/api` route except
+`/api/health` and `/api/auth/login` now requires a session:
+
+- `POST /api/auth/login` checks `app_users` with PBKDF2-SHA256 (260k rounds, per-user salt) and returns
+  an HMAC-SHA256 session token (id, username, expiry). Login is limited to 10 attempts/minute per IP.
+- `GET /api/auth/me` returns the current identity. There is no session table: signing out is the
+  browser dropping the token, and every token expires after `SESSION_TTL_MINUTES` (default 720).
+- Missing or invalid tokens get `401 AUTH_REQUIRED` / `401 AUTH_INVALID` with `WWW-Authenticate: Bearer`.
+  The SPA shows the sign-in screen again on any 401.
+- `POST /api/chat`, `/api/execute-insert` and `/api/cancel-insert` record the signed-in username in
+  `ai_audit_logs.app_user`, and `GET /api/logs` only returns that user's rows.
+- Rate limits are keyed per signed-in user (falling back to the client IP for anonymous calls).
+- No app account can write `app_users`: create or reset accounts with
+  `python scripts/create_user.py --username sara` (admin credentials, password typed via `getpass`).
+  `app_users` is hidden from `/api/schema` and from the model's schema text.
+
+**Existing installations** must add the table, the audit column and the reader grant once (the login
+lookup reads `app_users` through `qf_reader`):
+
+```sql
+CREATE TABLE IF NOT EXISTS app_users (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(64) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_app_users_username (username)
+) ENGINE=InnoDB;
+ALTER TABLE ai_audit_logs
+  ADD COLUMN app_user VARCHAR(64) NOT NULL DEFAULT 'system' AFTER execution_status,
+  ADD KEY idx_audit_user (app_user, id);
+GRANT SELECT ON queryflow.app_users TO 'qf_reader'@'%';
+```
+
+Rows written before this change keep `app_user = 'system'`, so they will not appear in any user's
+scoped feed. `SESSION_TTL_MINUTES` and the signing key (`APP_SECRET_KEY`) are the only knobs.
 
 ## How a request flows
 
@@ -62,7 +104,8 @@ the schema explorer). Grants are additive, so an existing install must also run
 4. **INSERT:** `insert_guard` discards unknown and server-managed columns, validates and resolves
    references, computes `total_amount` for orders, and returns a preview. The model's own
    `sql_query` is display-only and is never executed.
-5. Confirmation verifies the HMAC preview token (table + audit id + expiry), claims the
+5. Confirmation verifies the HMAC preview token (table + audit id + expiry + a hash of the values
+   the preview showed, so it cannot authorize different data), claims the
    `idempotency_key` in MySQL (an exact replay returns the stored response, the same key with
    different values is a `409`), re-validates every value on the server, builds the parameterized
    `INSERT` itself and runs it in one transaction.
@@ -140,15 +183,19 @@ per prompt; the insert prompt only creates a preview, so seed data is not change
 - MariaDB 10.4 accepts the schema and seed files as written (the `CHECK` constraints are parsed and
   ignored). MySQL 8 enforces them. MariaDB also reports `int(10) unsigned` rather than `int unsigned`
   in the schema explorer — purely cosmetic.
-- Rate limits are per client IP (`RATE_LIMIT_PER_MINUTE`, default 30/min) on `/chat` and
-  `/execute-insert`.
+- Rate limits are per signed-in user (`RATE_LIMIT_PER_MINUTE`, default 30/min) on `/chat` and
+  `/execute-insert`, keyed by the session token with the client IP as the fallback.
 - `/api/health` reports `degraded` (amber in the header) when the data connection works but the
   audit account does not, because no request could then be recorded.
-- Audit rows contain prompts, which may include personal data. Keep `AUDIT_RETENTION_DAYS` (default
-  90) and purge manually as an administrator — every app account is denied `DELETE`:
+- Audit rows contain prompts, which may include personal data. Email addresses and phone numbers are
+  masked as `[email]` / `[phone]` before a row is written, and `AUDIT_RETENTION_DAYS` (default 90)
+  drives the purge script. Every app account is denied `DELETE` on the audit table, so the script
+  connects with `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` (defaults: `root` with an empty password):
 
-  ```sql
-  DELETE FROM ai_audit_logs WHERE created_at < NOW() - INTERVAL 90 DAY;
+  ```bash
+  cd backend && python scripts/purge_audit_logs.py --dry-run          # count, delete nothing
+  cd backend && python scripts/purge_audit_logs.py                    # uses AUDIT_RETENTION_DAYS
+  cd backend && python scripts/purge_audit_logs.py --days 30          # override the window
   ```
 
 - The app never sends API keys or DB passwords to the browser, and text from the model or database
@@ -161,8 +208,8 @@ db/                 schema.sql, seed.sql, grants.sql
 backend/app/        config, db, schemas, errors, limiter, main
 backend/app/llm/    provider adapters + prompts (Gemini, OpenAI, Groq)
 backend/app/services/ router, sql_guard, insert_guard, schema_service, audit, tokens
-backend/app/routes/ chat, insert, schema, logs, health
-backend/tests/      guard, insert, schema, token, router and HTTP tests
+backend/app/routes/ auth, chat, insert, schema, logs, health
+backend/tests/      guard, insert, schema, token, auth, router and HTTP tests
 frontend/src/       api client, hooks, components, utils, tests
 ```
 
@@ -176,3 +223,8 @@ frontend/src/       api client, hooks, components, utils, tests
   fresh card.
 - **`503 DB_UNAVAILABLE`** — the reader/writer account cannot connect; re-run `db/grants.sql` and
   check `DB_HOST`, `DB_PORT`, `DB_NAME`.
+- **Sign-in fails / instant sign-out** — `401 INVALID_CREDENTIALS` means no matching active row in
+  `app_users`; create one with `scripts/create_user.py`. Instant sign-out after a reload means
+  `APP_SECRET_KEY` changed, which invalidates every issued session token.
+- **`500` on every prompt after upgrading** — the audit table predates `app_user`; run the migration
+  SQL in *Sign-in and per-user identity* (or re-run `db/schema.sql` on a fresh install).
