@@ -1,4 +1,8 @@
-fastapi>=0.115,<1
+# 0.165.1 (2026-12-04) sends three arguments to opentelemetry's get_logger from
+# its telemetry middleware, which raises TypeError on every request with the
+# stack installed here, so a fresh `pip install -r requirements.txt` (CI, Render)
+# broke while the local 0.165.0 venv still worked. Cap it until that is fixed.
+fastapi>=0.115,<0.165.1
 uvicorn[standard]>=0.30
 pydantic>=2.7
 pydantic-settings>=2.3
