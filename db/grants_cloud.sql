@@ -1,8 +1,20 @@
 -- QueryFlow AI — least-privilege MySQL accounts for a *hosted* database
 --
 -- Same grants as db/grants.sql, but the accounts are host '%' instead of
--- 'localhost': a cloud MySQL only accepts TCP connections from another machine,
--- and a 'localhost' account never matches a client arriving from Render.
+-- 'localhost': a cloud database only accepts TCP connections from another
+-- machine, and a 'localhost' account never matches a client arriving from
+-- Render.
+--
+-- TiDB Cloud Starter (the recommended host) is multi-tenant and requires the
+-- instance prefix in every user name: the admin is "<prefix>.root", so the
+-- accounts below are created as "<prefix>.qf_reader" and so on. Run this file
+-- through scripts/cloud_setup.ps1, which adds the prefix and rewrites the
+-- account names and the database name automatically. To run it by hand, prefix
+-- every account name and change the password placeholders:
+--   CREATE USER IF NOT EXISTS '<prefix>.qf_reader'@'%' IDENTIFIED BY '<password>';
+--   GRANT SELECT ON queryflow.customers TO '<prefix>.qf_reader'@'%';
+-- A plain MySQL server (Railway, Aiven, XAMPP) has no prefix: keep the names
+-- as they are below.
 --
 -- BEFORE RUNNING: replace every CHANGE_ME_* value below with a long random
 -- password and put the same values in the Render dashboard (DB_READ_PASSWORD,
@@ -12,11 +24,13 @@
 --   openssl rand -base64 24     # generate one per account
 --
 -- '%' means "any host that can reach the server", so restrict it at the network
--- layer as well: the provider's IP allowlist (Aiven, TiDB Cloud) or its firewall
--- should only admit your API host.
+-- layer as well: the provider's IP allowlist (TiDB Cloud Starter -> Data Access
+-- -> IP Access List) should only admit your API host.
 --
--- Usage, from your machine, against the cloud server (TLS usually required):
---   mysql -h <host> -P <port> -u <admin> -p --ssl-mode=REQUIRED < db/grants_cloud.sql
+-- Usage, from your machine, against the cloud server. TLS is mandatory on
+-- TiDB Cloud Starter, which has no local mysql shell:
+--   mysql -h <host> -P 4000 -u '<prefix>.root' -p \
+--     --ssl-mode=VERIFY_IDENTITY --ssl-ca=ca.pem < db/grants_cloud.sql
 
 -- qf_reader: generated read queries and the sign-in lookup. Read-only.
 CREATE USER IF NOT EXISTS 'qf_reader'@'%' IDENTIFIED BY 'CHANGE_ME_reader_password';
@@ -42,4 +56,6 @@ GRANT SELECT, INSERT, UPDATE ON queryflow.llm_daily_usage TO 'qf_writer'@'%';
 CREATE USER IF NOT EXISTS 'qf_audit'@'%' IDENTIFIED BY 'CHANGE_ME_audit_password';
 GRANT SELECT, INSERT ON queryflow.ai_audit_logs TO 'qf_audit'@'%';
 
-FLUSH PRIVILEGES;
+-- No FLUSH PRIVILEGES: GRANT/REVOKE update TiDB's privilege cache directly, and
+-- MySQL 8.0 does not need it after GRANT either. It would only require the
+-- RELOAD privilege, which a TiDB Cloud admin account does not necessarily have.

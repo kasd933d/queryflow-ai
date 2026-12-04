@@ -255,7 +255,7 @@ precedence). `.env` is git-ignored; `.env.example` lists the same keys with plac
 | `APP_SECRET_KEY` | `openssl rand -hex 32` | Signs session tokens and insert-preview tokens. Required, 32+ chars. |
 | `CORS_ORIGINS` | `https://app.example.com` | Comma-separated browser origins allowed to call the API. `*` is refused outside development. |
 | `DB_HOST`, `DB_PORT`, `DB_NAME` | `localhost`, `3306`, `queryflow` | MySQL server the schema was imported into. |
-| `DB_READ_USER` / `DB_READ_PASSWORD` | `qf_reader` | SELECT-only account for generated queries and the sign-in lookup. |
+| `DB_READ_USER` / `DB_READ_PASSWORD` | `qf_reader` (TiDB: `<prefix>.qf_reader`) | SELECT-only account for generated queries and the sign-in lookup. |
 | `DB_WRITE_USER` / `DB_WRITE_PASSWORD` | `qf_writer` | Confirmed inserts, dedupe rows, daily LLM counter. |
 | `DB_AUDIT_USER` / `DB_AUDIT_PASSWORD` | `qf_audit` | Audit rows only (`ai_audit_logs`). |
 | `DB_SSL_CA` | `/etc/secrets/ca.pem` | CA certificate for a hosted MySQL; empty for a local server. |
@@ -281,8 +281,9 @@ precedence). `.env` is git-ignored; `.env.example` lists the same keys with plac
 The stack has three parts that deploy independently: a MySQL database, the FastAPI service and the
 static React build. No Docker anywhere.
 
-**1. MySQL.** Aiven, TiDB Cloud and Railway all work (managed MySQL 8). Import the schema and the
-least-privilege accounts, then hand the API the credentials:
+**1. Database.** TiDB Cloud Starter is the primary target (MySQL-compatible); Railway or a paid
+Aiven plan work the same way. Import the schema and the least-privilege accounts, then hand the API
+the credentials:
 
 ```bash
 mysql -h <host> -P <port> -u <admin> -p < db/schema.sql
@@ -297,6 +298,12 @@ the server", so keep the provider's IP allowlist or firewall limited to your API
 `DB_HOST`, `DB_PORT`, `DB_NAME`, the three account pairs and `DB_SSL_CA` to the CA file the
 provider gives you. Leaving `DB_SSL_CA` empty means "no TLS", which a hosted MySQL will normally
 refuse — that is the intended nudge.
+
+On **TiDB Cloud Starter** TLS is mandatory (`--ssl-mode=VERIFY_IDENTITY --ssl-ca=ca.pem`), the port
+is `4000`, and every user name must carry the instance prefix, so the accounts are
+`<prefix>.qf_reader`, `<prefix>.qf_writer` and `<prefix>.qf_audit`. `scripts/make_env.ps1` (called by
+`scripts/cloud_setup.ps1`) adds that prefix to `render-env.txt` and the setup script creates the
+accounts under the same names.
 
 `DEPLOY.md` has the full runbook: the exact variable tables per platform, the order of the steps,
 a post-deploy smoke test, free-tier behaviour and how to keep the public demo safe.

@@ -1,9 +1,27 @@
--- QueryFlow AI — database schema (MySQL 8.0)
+-- QueryFlow AI — database schema (MySQL 8.0 and TiDB Cloud Starter)
 -- Usage: mysql -u root -p < db/schema.sql
+--
+-- The statements below run unchanged on MySQL 8 and on TiDB Cloud Starter
+-- (MySQL-compatible). TiDB differences worth knowing:
+--
+--   * ENGINE=InnoDB is parsed and ignored: TiDB always stores rows in TiKV.
+--   * The CHECK (...) constraints are enforced by MySQL 8, but TiDB ignores
+--     CHECK unless tidb_enable_check_constraint is ON, which TiDB Cloud does
+--     not expose. The API's insert guard validates values server-side, so this
+--     is a second line of defence, not the only one.
+--   * FOREIGN KEY constraints are enforced by TiDB 6.6+ (GA in 8.5). Older
+--     TiDB instances accept the syntax and silently do not enforce it; check
+--     with SHOW CREATE TABLE orders (an ineffective key carries the comment
+--     /* FOREIGN KEY INVALID */).
+--   * utf8mb4_unicode_ci is supported by both. TiDB's *default* collation is
+--     utf8mb4_bin, which is why the database and tables below set it explicitly.
+--   * AUTO_INCREMENT values are allocated in batches, so ids may have gaps and
+--     may jump after a restart. Nothing depends on them being contiguous.
+
+SET NAMES utf8mb4;
 
 CREATE DATABASE IF NOT EXISTS queryflow CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE queryflow;
-
 CREATE TABLE customers (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(100) NOT NULL,

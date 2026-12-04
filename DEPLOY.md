@@ -2,7 +2,8 @@
 
 Three parts deploy independently, **no Docker anywhere**:
 
-1. **MySQL** — hosted MySQL 8 (Aiven, TiDB Cloud or Railway).
+1. **Database** — TiDB Cloud Starter (MySQL-compatible). This is the primary
+   target; Aiven's free MySQL tier is retired on **21 December 2026**.
 2. **API** — FastAPI on Render (Python runtime, `render.yaml` blueprint).
 3. **SPA** — the Vite build on Vercel (root directory `frontend`).
 
@@ -21,7 +22,7 @@ committed by accident. Never paste these values into an issue, a chat or a commi
 
 | File | What you still fill in |
 | --- | --- |
-| `deploy-secrets/admin.env` | `DB_HOST`, `DB_PORT`, `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD`. Save the Aiven CA at `deploy-secrets/ca.pem`. |
+| `deploy-secrets/admin.env` | `DB_HOST`, `DB_PORT`, `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD` from TiDB Cloud (`gateway01.<region>.prod.aws.tidbcloud.com`, `4000`, `<prefix>.root`). Save the CA as `deploy-secrets/ca.pem`. |
 | `deploy-secrets/render-env.txt` | `DB_HOST`, `DB_PORT`, `CORS_ORIGINS`, `GEMINI_API_KEY`. Every other value is generated. |
 | `deploy-secrets/vercel-env.txt` | `VITE_API_URL` = your Render URL, no trailing slash. |
 | `deploy-secrets/grants_cloud.rendered.sql` | Nothing — already rendered with the generated DB passwords. |
@@ -29,20 +30,27 @@ committed by accident. Never paste these values into an issue, a chat or a commi
 
 Order:
 
-1. **Aiven.** Create the MySQL service, copy the host and port, and save the CA
-   certificate as `deploy-secrets/ca.pem` (Overview → **CA Certificate**).
-2. **Fill `admin.env`** with that host, port, and the admin user and password.
+1. **TiDB Cloud.** Create a **Starter** instance (MySQL-compatible), open
+   **Connect** and copy the **Host** (`gateway01.<region>.prod.aws.tidbcloud.com`),
+   **Port** (`4000`) and the **User** (`<prefix>.root`). In the same dialog click
+   **CA cert → Download** and save the PEM as `deploy-secrets/ca.pem`. Then add
+   your own IP under **Data Access → IP Access List**.
+2. **Fill `admin.env`** with that host, port, admin user and password.
 3. **Run the setup script:**
 
    ```powershell
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/cloud_setup.ps1
    ```
 
-   It tests the TLS connection, creates the `queryflow` database, imports
-   `db/schema.sql` and `deploy-secrets/grants_cloud.rendered.sql`, asks for your
-   admin username and password (password hidden), then verifies the tables, the
-   three accounts' privileges, and that no `test` account exists. Re-running is
-   safe and never prints a password.
+   It first runs `scripts/make_env.ps1`, which copies the host/port into
+   `render-env.txt` and — because TiDB Cloud Starter requires its instance
+   prefix in every user name — turns the three accounts into
+   `<prefix>.qf_reader`, `<prefix>.qf_writer` and `<prefix>.qf_audit` there.
+   Then it tests the TLS connection, creates the `queryflow` database, imports
+   `db/schema.sql` and `deploy-secrets/grants_cloud.rendered.sql` under exactly
+   those prefixed names, asks for your admin username and password (password
+   hidden), and verifies the tables, the three accounts' privileges, and that no
+   `test` account exists. Re-running is safe and never prints a password.
 4. **Render.** New → **Blueprint** → this repository, add `ca.pem` as a Secret
    File, paste every line of `deploy-secrets/render-env.txt` into **Environment**
    (fill the blank ones first), then **Deploy**.
@@ -96,43 +104,99 @@ blueprint works without it: Render dashboard → **New → Blueprint** → pick 
 | `DB_READ_PASSWORD`, `DB_WRITE_PASSWORD`, `DB_AUDIT_PASSWORD` | `openssl rand -base64 24` — one per account, different values. |
 | First admin password | You choose it; `scripts/create_user.py` prompts with no echo. |
 
-### Cloud MySQL (Aiven / TiDB Cloud / Railway)
+### TiDB Cloud Starter (primary database)
 
-| Variable | Example placeholder | Required | Where to find it |
-| --- | --- | --- | --- |
-| `DB_HOST` | `<service>.aivencloud.com` | yes | Provider console → your MySQL service → **Overview → Host** (TiDB: **Connect → Host**). |
-| `DB_PORT` | `25060` | yes | Same panel (Aiven often uses a non-3306 port; Railway uses `3306`). |
-| `DB_NAME` | `queryflow` | yes | Created by `db/schema.sql` (`CREATE DATABASE queryflow`). |
-| `DB_READ_USER` | `qf_reader` | yes | Fixed name, created by `db/grants_cloud.sql`. |
-| `DB_READ_PASSWORD` | `<random 24+ chars>` | yes | The `CHANGE_ME_reader_password` value you replaced in `db/grants_cloud.sql`. |
-| `DB_WRITE_USER` | `qf_writer` | yes | Same file. |
-| `DB_WRITE_PASSWORD` | `<random 24+ chars>` | yes | Same file. |
-| `DB_AUDIT_USER` | `qf_audit` | yes | Same file. |
-| `DB_AUDIT_PASSWORD` | `<random 24+ chars>` | yes | Same file. |
-| `DB_SSL_CA` | `/etc/secrets/ca.pem` | yes for hosted MySQL | Provider gives a CA PEM: Aiven **Overview → CA Certificate → Download**, TiDB **Connect → CA cert**. See "Providing the CA on Render" below. |
-| `DB_SSL_VERIFY_IDENTITY` | `true` | optional | Keep `true`; only `false` for a self-signed CA on a private network. |
-| `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD` | `<admin>` | **local only** | Your machine's `.env`, for the scripts and the live test. Do **not** set them on Render: the API never uses them. |
+TiDB Cloud Starter is MySQL-compatible. Its free quota is 5 GiB of row storage,
+5 GiB of columnar storage and 50 million request units per month, and the free
+instance may be paused or resume on the next query. Aiven's free MySQL tier is
+retired on **21 December 2026**, so start on TiDB.
 
-Hosted MySQL requires TLS; leaving `DB_SSL_CA` empty means "no TLS", which the
-server will normally refuse. That is the intended nudge, not a bug.
+| Variable | Value on TiDB Cloud Starter | Where to find it |
+| --- | --- | --- |
+| `DB_HOST` | `gateway01.<region>.prod.aws.tidbcloud.com` | TiDB Cloud console → your instance → **Connect** → *Public* endpoint → **Host**. |
+| `DB_PORT` | `4000` | Same dialog. It is `4000`, never `3306`. |
+| `DB_NAME` | `queryflow` | Created by `scripts/cloud_setup.ps1` (`CREATE DATABASE queryflow`). |
+| `DB_READ_USER` | `<prefix>.qf_reader` | `make_env.ps1`/`cloud_setup.ps1` add the prefix; already in `render-env.txt`. |
+| `DB_READ_PASSWORD` | generated | Already in `deploy-secrets/render-env.txt`. |
+| `DB_WRITE_USER` | `<prefix>.qf_writer` | Automatic, see below. |
+| `DB_WRITE_PASSWORD` | generated | Already in `deploy-secrets/render-env.txt`. |
+| `DB_AUDIT_USER` | `<prefix>.qf_audit` | Automatic, see below. |
+| `DB_AUDIT_PASSWORD` | generated | Already in `deploy-secrets/render-env.txt`. |
+| `DB_SSL_CA` | `/etc/secrets/ca.pem` | PEM from **Connect → CA cert → Download**; on Render it is a Secret File (below). |
+| `DB_SSL_VERIFY_IDENTITY` | `true` | Keep it: PyMySQL then checks the CA *and* that the certificate matches `DB_HOST`. |
+| `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD` | `<prefix>.root` + its password | **local only**, in `deploy-secrets/admin.env`. Never on Render: the API never uses them. |
 
-**Importing the schema and the accounts** (from your machine — a hosted MySQL has
-no shell where you can run `mysql < file`):
+**The user prefix.** TiDB Cloud Starter is multi-tenant: every user name must
+carry the instance prefix, the part of the admin user before the dot
+(`3pTAoNNegb47Uc8.root` → prefix `3pTAoNNegb47Uc8`). `scripts/make_env.ps1`
+reads `DB_ADMIN_USER` from `admin.env` and writes `<prefix>.qf_reader`,
+`<prefix>.qf_writer` and `<prefix>.qf_audit` into `render-env.txt` (re-running
+never double-prefixes), and `cloud_setup.ps1` creates the accounts under
+exactly those names. A plain MySQL with no dot in the admin name is left
+unprefixed — nothing to do.
+
+**TLS is mandatory.** With `DB_SSL_CA` empty, PyMySQL connects in plaintext and
+TiDB refuses the connection. The `mysql` client needs
+`--ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem` (MariaDB clients:
+`--ssl-ca=… --ssl-verify-server-cert`); `cloud_setup.ps1` picks the right pair
+for the client it finds.
+
+**Schema notes for TiDB** (already handled in `db/schema.sql`):
+
+- `ENGINE=InnoDB` is parsed and ignored — TiDB always stores rows in TiKV.
+- `CHECK (…)` constraints are **not enforced** by TiDB Cloud. The API's insert
+guard validates values server-side; the checks only matter for hand-written SQL.
+- `FOREIGN KEY` is enforced from TiDB 6.6 (GA in 8.5) and adds a little write
+cost. On an older instance the keys exist but do nothing — `SHOW CREATE TABLE
+orders` marks an ineffective key `/* FOREIGN KEY INVALID */`.
+- `utf8mb4_unicode_ci` is supported; TiDB's own default is `utf8mb4_bin`, which is
+why the schema sets the collation explicitly at every level.
+- No triggers, events or stored procedures are used, and Starter would not run
+  them reliably.
+- **Idle connections die after ~340 s**, and the docs recommend a maximum
+  connection lifetime of about 5 minutes. `backend/app/db.py` recycles pooled
+  connections every 280 s for that reason. Starter allows 400 concurrent
+  connections (5 000 with a spending limit).
+- **Access list.** Add your own IP under **Data Access → IP Access List** before
+  the first setup run, and add Render's outbound addresses (service → *Connect* →
+  **Outbound**) before deploying. Free-plan outbound addresses can change, so
+  re-check after a redeploy.
+
+**Importing the schema and the accounts.** A hosted database has no shell where
+you can run `mysql < file`, so run these from your machine — or let
+`scripts/cloud_setup.ps1` do both (recommended: idempotent, and it also creates
+the first admin):
 
 ```bash
-# 1. Schema. Add --ssl-mode=REQUIRED for Aiven/TiDB (or use the CA file).
-mysql -h <host> -P <port> -u <admin> -p < db/schema.sql
-# 2. Accounts. Use the cloud variant: db/grants.sql creates '@localhost'
-#    accounts, which a client connecting from Render can never match.
-mysql -h <host> -P <port> -u <admin> -p < db/grants_cloud.sql
-# 3. Optional demo rows (sample data only — never in a database with real data).
-mysql -h <host> -P <port> -u <admin> -p < db/seed.sql
+# TiDB: port 4000, prefixed user name, CA-verified TLS.
+mysql -h gateway01.<region>.prod.aws.tidbcloud.com -P 4000 -u '<prefix>.root' -p \
+  --ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem < db/schema.sql
+# Accounts. Use the cloud variant: db/grants.sql creates '@localhost'
+# accounts, which a client connecting from Render can never match. Every
+# account name needs the prefix on TiDB (cloud_setup.ps1 does it for you).
+mysql -h <host> -P 4000 -u '<prefix>.root' -p \
+  --ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem < db/grants_cloud.sql
+# Optional demo rows (sample data only — never in a database with real data).
+mysql -h <host> -P 4000 -u '<prefix>.root' -p \
+  --ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem < db/seed.sql
 ```
 
-After step 2, sign in once as each account to confirm it works, for example:
-`mysql -h <host> -P <port> -u qf_reader -p -e "SELECT COUNT(*) FROM queryflow.customers"`.
-If it refuses, the provider's IP allowlist is blocking you, or the host in the
-account (`%`) does not cover your client.
+After the accounts step, sign in once as each one, for example:
+`mysql -h <host> -P 4000 -u '<prefix>.qf_reader' -p --ssl-ca=deploy-secrets/ca.pem -e "SELECT COUNT(*) FROM queryflow.customers"`.
+If it refuses, the IP access list is blocking you.
+
+**Default database name.** `schema.sql` and `grants_cloud.sql` are written with
+`queryflow`. `cloud_setup.ps1 -DatabaseName` (or `DB_NAME` in `render-env.txt`)
+rewrites both files on the fly, so a different name works — but change it in
+one place only: a `DB_NAME` that disagrees with the grants points the API at a
+database whose tables nobody can read.
+
+### Other MySQL 8 hosts (Railway, paid Aiven)
+
+Any MySQL 8 works unchanged: set `DB_HOST`/`DB_PORT` (Railway `3306`, Aiven
+often a non-3306 port), leave the account names unprefixed, and point
+`DB_SSL_CA` at that provider's CA. Aiven's **free** MySQL tier retires on
+21 December 2026, so it is no longer the starting point.
 
 ### Render backend
 
@@ -148,7 +212,7 @@ service (`render.yaml` already declares them; `sync: false` means you paste them
 | `DB_READ_USER`, `DB_READ_PASSWORD` | see above | yes | Cloud MySQL. |
 | `DB_WRITE_USER`, `DB_WRITE_PASSWORD` | see above | yes | Cloud MySQL. |
 | `DB_AUDIT_USER`, `DB_AUDIT_PASSWORD` | see above | yes | Cloud MySQL. |
-| `DB_SSL_CA` | `/etc/secrets/ca.pem` | yes | Secret File on Render (below). |
+| `DB_SSL_CA` | `/etc/secrets/ca.pem` | yes | Render Secret File (below); the PEM comes from TiDB Cloud **Connect → CA cert**. |
 | `GEMINI_API_KEY` | `AIza...` (real key) | yes | Google AI Studio → **API keys** → *Create API key*. |
 | `DEFAULT_PROVIDER` | `gemini` | yes | Blueprint value. |
 | `DEFAULT_MODEL` | `gemini-3.5-flash-lite` | yes | Blueprint value (`gemini-2.5-flash` is retired). |
@@ -187,8 +251,8 @@ deep link serves `index.html`.
 
 Do these in order — each step needs the previous one's output.
 
-1. **Cloud database.** Create a MySQL 8 instance (Aiven free tier, TiDB Cloud
-   Serverless, or Railway). Copy the host, port and CA certificate.
+1. **Cloud database.** Create a **TiDB Cloud Starter** instance (MySQL-compatible),
+   copy the host, port `4000`, admin user `<prefix>.root` and the CA certificate.
 2. **Schema and accounts.** Run the three `mysql` commands from §2, using
    `db/grants_cloud.sql` (never `db/grants.sql`, whose `@'localhost'` accounts cannot
    authenticate a Render client). Save the three passwords in your password manager.
@@ -265,14 +329,19 @@ Then in the browser:
 - **The per-minute limiter is in-process memory.** Run exactly one instance (the
   default); with two, each has its own counters and the effective limit doubles. The
   daily cap is a MySQL row, so it stays exact across restarts and instances.
-- **Hosted MySQL free tiers** cap storage and, more importantly, **concurrent
-  connections**. A sleeping Render instance holding idle connections can exhaust a
-  small allowance; if `/api/health` reports `database.connected: false` after a cold
-  start, lower the SQLAlchemy pool size in the Render environment or use the
-  provider's connection proxy.
-- **Free databases may pause or be deleted** after inactivity (TiDB Serverless scales
-  to zero and resumes on the next query). Treat any free tier as a demo, not a
-  system of record.
+- **TiDB Cloud Starter quota.** 5 GiB of row storage and 50 M request units a
+  month. When either is used up the instance **refuses new connections** until
+  the quota resets or you raise the spending limit; `/api/health` then reports
+  `database.connected: false`. Watch **Usage** on the instance overview.
+- **TiDB idle and connection limits.** The public endpoint drops connections that
+  sit idle for ~340 s (Render's free instance sleeps after ~15 min), and Starter
+  allows 400 concurrent connections. `backend/app/db.py` recycles pooled
+  connections every 280 s and `pool_pre_ping` replaces dead ones, so the first
+  request after a sleep costs one reconnect rather than an error.
+- **Free databases may pause, throttle or be deleted** after inactivity. Treat
+  any free tier as a demo, not a system of record.
+- **Region.** Pick a TiDB region near the Render region (both usually `aws`),
+  or every query pays cross-continent latency and more request units.
 - **Provider CA certificates expire.** When TLS starts failing with a certificate
   error, download the CA again and replace the `ca.pem` Secret File.
 
@@ -337,7 +406,8 @@ Spend cap:
 
 ## 8. What only you can do
 
-- Create the cloud MySQL account and the Render and Vercel accounts/projects.
+- **Create the TiDB Cloud (or other MySQL 8) database, the Render and Vercel
+  accounts/projects.**
 - Paste every secret into the Render and Vercel dashboards (`sync: false` values, the
   `ca.pem` Secret File, `VITE_API_URL`).
 - Click **Deploy** on Render and Vercel, and apply the Render Blueprint.

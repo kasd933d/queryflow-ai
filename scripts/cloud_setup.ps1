@@ -17,6 +17,15 @@
   gets them through MYSQL_PWD, and password-bearing SQL is written to a
   temporary file with no spaces in its path that is deleted afterwards.
 
+  TiDB Cloud Starter: every database user name carries the instance prefix, so
+  an admin account looks like "<prefix>.root" and the app accounts have to be
+  "<prefix>.qf_reader", "<prefix>.qf_writer" and "<prefix>.qf_audit". This
+  script reads admin.env first, runs scripts/make_env.ps1 (which copies the
+  host/port and adds the prefix to the three DB_*_USER values in
+  render-env.txt), then creates the accounts under exactly those names, so the
+  SQL and the Render environment cannot drift apart. With a plain MySQL admin
+  (no dot in the user name) nothing is prefixed.
+
   For automated dry runs only: set QF_ADMIN_USERNAME and QF_ADMIN_PASSWORD to
   skip the interactive prompts. Never set those two for a real run.
 
@@ -99,6 +108,19 @@ if (-not $MysqlExe -or -not (Test-Path -LiteralPath $MysqlExe)) {
 }
 
 $admin = Read-EnvFile $adminEnvPath
+
+# TiDB Cloud Starter user names carry the instance prefix. make_env.ps1 copies
+# the host/port from admin.env and prefixes the three app accounts in
+# render-env.txt; running it here keeps the accounts created below and the
+# values pasted into Render in lockstep.
+$envSync = Join-Path $PSScriptRoot "make_env.ps1"
+if (Test-Path -LiteralPath $envSync) {
+    & $envSync -AdminEnv $adminEnvPath -RenderEnv $renderEnvPath -Quiet
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail "scripts/make_env.ps1 failed (see its message above)" }
+} else {
+    Write-Host "warning: scripts/make_env.ps1 not found; render-env.txt is used as-is." -ForegroundColor Yellow
+}
+
 $render = Read-EnvFile $renderEnvPath
 
 $dbHost     = Get-Value $admin  "DB_HOST"
@@ -143,7 +165,7 @@ if (-not $isLocal) {
     if (-not $caCertRel) { Fail "admin.env: CA_CERT_FILE is empty" }
     $caCertPath = Resolve-RepoPath $caCertRel
     if (-not (Test-Path -LiteralPath $caCertPath)) {
-        Fail ("missing CA certificate: {0}`nDownload it from Aiven -> your MySQL service -> Overview -> CA Certificate." -f $caCertPath)
+        Fail ("missing CA certificate: {0}`nDownload it from TiDB Cloud -> your instance -> Connect -> CA cert (on other providers: Aiven Overview -> CA Certificate)." -f $caCertPath)
     }
 }
 
@@ -155,7 +177,9 @@ if (-not $isLocal) {
     if ($clientVersion -match "MariaDB") {
         $tlsArgs += "--ssl-verify-server-cert"
     } else {
-        $tlsArgs += "--ssl-mode=VERIFY_CA"
+        # TiDB Cloud Starter documents --ssl-mode=VERIFY_IDENTITY: the CA is
+        # checked and the certificate host name must match DB_HOST.
+        $tlsArgs += "--ssl-mode=VERIFY_IDENTITY"
     }
 }
 
@@ -226,8 +250,9 @@ try {
         Write-Host $ping.Output
         Fail @"
 could not connect to $dbHost`:$dbPort as $adminUser.
-Check admin.env (host, port, admin user, admin password), the Aiven IP allowlist,
-and the CA certificate at $caCertPath.
+Check admin.env (host, port, admin user, admin password), the provider's IP
+allowlist (TiDB Cloud Starter: Data Access -> IP Access List; Render's outbound
+addresses must be allowed), and the CA certificate at $caCertPath.
 "@
     }
     Write-Host ("      connected to MySQL {0}" -f ($ping.Output -split "`r?`n")[0])
@@ -251,7 +276,13 @@ and the CA certificate at $caCertPath.
         Write-Host ("      {0} tables already present; leaving the schema untouched (safe re-run)." -f $existing)
     } else {
         $schemaCopy = "$tmpDir/schema.sql"
-        Copy-Item -LiteralPath $schemaPath -Destination $schemaCopy -Force
+        $schemaText = Get-Content -LiteralPath $schemaPath -Raw -Encoding UTF8
+        # The schema is written for the default database name; follow
+        # -DatabaseName (or DB_NAME) when it is different.
+        if ($DatabaseName -ne "queryflow") {
+            $schemaText = $schemaText -creplace "queryflow", $DatabaseName
+        }
+        [System.IO.File]::WriteAllText($schemaCopy, $schemaText, (New-Object System.Text.UTF8Encoding($false)))
         $imported = Invoke-MySql -User $adminUser -Password $adminPass -SqlFile $schemaCopy
         if ($imported.ExitCode -ne 0) { Write-Host $imported.Output; Fail "db/schema.sql failed to import" }
         Write-Host "      schema imported."
@@ -260,7 +291,17 @@ and the CA certificate at $caCertPath.
     # ------------------------------------------------ 4. accounts
     Write-Host "[4/6] Creating the least-privilege accounts ..."
     $grantsCopy = "$tmpDir/grants.sql"
-    Copy-Item -LiteralPath $grantsPath -Destination $grantsCopy -Force
+    # db/grants_cloud.sql is written with the default account names and the
+    # default database name. Rewrite both to whatever this deployment uses:
+    # TiDB Cloud Starter needs "<prefix>.qf_reader" and friends.
+    $grantsText = Get-Content -LiteralPath $grantsPath -Raw -Encoding UTF8
+    $grantsText = $grantsText.Replace("'qf_reader'", "'$readerUser'")
+    $grantsText = $grantsText.Replace("'qf_writer'", "'$writerUser'")
+    $grantsText = $grantsText.Replace("'qf_audit'", "'$auditUser'")
+    if ($DatabaseName -ne "queryflow") {
+        $grantsText = $grantsText -creplace "queryflow\.", "$DatabaseName."
+    }
+    [System.IO.File]::WriteAllText($grantsCopy, $grantsText, (New-Object System.Text.UTF8Encoding($false)))
     $grantsResult = Invoke-MySql -User $adminUser -Password $adminPass -SqlFile $grantsCopy
     if ($grantsResult.ExitCode -ne 0) { Write-Host $grantsResult.Output; Fail "the rendered grants failed to import" }
 

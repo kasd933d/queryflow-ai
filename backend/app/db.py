@@ -30,7 +30,11 @@ def _make_engine(url: str) -> Engine:
     return create_engine(
         url,
         pool_pre_ping=True,
-        pool_recycle=1800,
+        # TiDB Cloud Starter drops public-endpoint connections that sit idle for
+        # about 340 s and recommends a maximum connection lifetime of roughly
+        # five minutes, so recycle well before that rather than the MySQL 8
+        # default of 30 minutes. Harmless for a local MySQL.
+        pool_recycle=280,
         pool_size=5,
         max_overflow=5,
         connect_args={
