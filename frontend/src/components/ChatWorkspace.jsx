@@ -124,6 +124,7 @@ export default function ChatWorkspace({
   retryLast,
   chooseOption,
   onRefreshData,
+  noProviderConfigured = false,
 }) {
   const endRef = useRef(null);
 
@@ -174,6 +175,19 @@ export default function ChatWorkspace({
         )}
         <div ref={endRef} />
       </div>
+
+      {noProviderConfigured && (
+        <div className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:px-4">
+          <p className="mx-auto max-w-3xl">
+            No AI provider is configured, so questions will fail. Set a{' '}
+            <code className="font-mono">GEMINI_API_KEY</code>,{' '}
+            <code className="font-mono">OPENAI_API_KEY</code> or{' '}
+            <code className="font-mono">GROQ_API_KEY</code> in the{' '}
+            <code className="font-mono">.env</code> file at the project root, then restart
+            the backend.
+          </p>
+        </div>
+      )}
 
       <Composer onSend={send} disabled={isSending} />
     </div>

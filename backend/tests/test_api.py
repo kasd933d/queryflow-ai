@@ -108,6 +108,18 @@ def test_message_over_limit_is_rejected(client):
     assert response.status_code == 422
 
 
+def test_chat_names_the_missing_provider_key_instead_of_a_generic_llm_error(client):
+    """No key for the chosen provider is a setup problem, not a retryable outage."""
+    response = client.post(
+        "/api/chat", json={"message": "How many customers do we have?", "provider": "openai"}
+    )
+
+    assert response.status_code == 503
+    body = response.json()["error"]
+    assert body["code"] == "PROVIDER_NOT_CONFIGURED"
+    assert "OPENAI_API_KEY" in body["message"]
+
+
 def test_unknown_field_in_insert_request_is_rejected(client):
     response = client.post(
         "/api/execute-insert",

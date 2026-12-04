@@ -179,8 +179,9 @@ export function useChat({ provider, model, onActivity } = {}) {
         loadingId,
         message: error.message,
         code: error.code,
-        // Unreachable server (0) or provider/DB outage (502/503) can be retried by resending.
-        retryable: !error.status || error.status >= 500,
+        // Unreachable server (0) or a provider/DB outage (502/503) can be retried by
+        // resending. A missing API key cannot: resending changes nothing.
+        retryable: error.code !== 'PROVIDER_NOT_CONFIGURED' && (!error.status || error.status >= 500),
       });
     } finally {
       sendingRef.current = false;

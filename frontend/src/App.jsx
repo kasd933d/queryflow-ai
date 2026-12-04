@@ -116,6 +116,9 @@ function Workspace({ user, onSignOut }) {
             retryLast={chat.retryLast}
             chooseOption={chat.chooseOption}
             onRefreshData={refreshData}
+            noProviderConfigured={Boolean(
+              models.catalog && !models.catalog.providers.some((provider) => provider.configured),
+            )}
           />
         </main>
 

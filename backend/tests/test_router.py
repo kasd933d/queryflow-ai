@@ -18,8 +18,14 @@ class StubProvider:
         self.calls = 0
         self.system_prompts: list[str] = []
 
+    provider_id = "stub"
+    label = "Stub"
+
     def resolve_model(self, model: str | None) -> str:
         return model or "stub-model"
+
+    def is_configured(self) -> bool:
+        return True
 
     def generate_decision(self, system_prompt, messages, model=None):  # noqa: ARG002
         self.system_prompts.append(system_prompt)

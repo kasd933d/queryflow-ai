@@ -7,7 +7,7 @@ from typing import Any
 
 from ..config import settings
 from ..db import DatabaseUnavailable
-from ..errors import LlmError, SqlExecutionError, SqlGuardError
+from ..errors import ApiError, LlmError, SqlExecutionError, SqlGuardError
 from ..llm import get_provider
 from ..llm.prompts import build_correction_messages, build_router_messages, build_system_prompt
 from ..schemas import AIDecision, AuditStatus, ChatRequest, Intent
@@ -171,6 +171,18 @@ def handle_chat(payload: ChatRequest, actor: str = "system") -> dict[str, Any]:
     `actor` is the signed-in username and is recorded on every audit row.
     """
     provider = get_provider(payload.provider)
+    if not provider.is_configured():
+        # A missing key is an operator setup problem, not a provider outage: say so
+        # plainly and do not offer a Retry that can never succeed.
+        env_var = f"{provider.provider_id.upper()}_API_KEY"
+        raise ApiError(
+            status_code=503,
+            code="PROVIDER_NOT_CONFIGURED",
+            message=(
+                f"{provider.label} is selected, but {env_var} is not set in the "
+                ".env file at the project root. Add it and restart the backend."
+            ),
+        )
     model = provider.resolve_model(payload.model)
 
     rounds_used = count_clarification_turns(payload.history)
