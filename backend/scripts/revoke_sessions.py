@@ -5,8 +5,8 @@ Session tokens are stateless, so nothing can delete them; each token carries the
 `app_users`. This script bumps it, so every token issued so far stops working
 while the password, the account and the sign-in flow stay exactly as they are.
 
-Uses `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` (defaults: `root` with an empty
-password, as XAMPP ships) because no app account may write `app_users`.
+Uses `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` from `.env` (defaults: `root` with an
+empty password, as XAMPP ships) because no app account may write `app_users`.
 
 Usage (from `backend/`):
     .venv/Scripts/python.exe scripts/revoke_sessions.py --username sara
@@ -16,10 +16,8 @@ Usage (from `backend/`):
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
-from urllib.parse import quote_plus
 
 from sqlalchemy import create_engine
 
@@ -28,16 +26,6 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.config import settings  # noqa: E402
-
-
-def admin_database_url() -> str:
-    user = os.environ.get("DB_ADMIN_USER", "root")
-    password = os.environ.get("DB_ADMIN_PASSWORD", "")
-    return (
-        "mysql+pymysql://"
-        f"{quote_plus(user)}:{quote_plus(password)}"
-        f"@{settings.db_host}:{settings.db_port}/{settings.db_name}?charset=utf8mb4"
-    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -68,7 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  scope   : {scope}")
     print()
 
-    engine = create_engine(admin_database_url(), pool_pre_ping=True)
+    engine = create_engine(
+        settings.admin_database_url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 10, **settings.ssl_connect_args},
+    )
     try:
         with engine.begin() as connection:
             affected = connection.exec_driver_sql(statement, params).rowcount

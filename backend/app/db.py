@@ -33,7 +33,13 @@ def _make_engine(url: str) -> Engine:
         pool_recycle=1800,
         pool_size=5,
         max_overflow=5,
-        connect_args={"connect_timeout": 5, "read_timeout": 30, "write_timeout": 30},
+        connect_args={
+            "connect_timeout": 5,
+            "read_timeout": 30,
+            "write_timeout": 30,
+            # TLS settings for a cloud MySQL; empty for a local server.
+            **settings.ssl_connect_args,
+        },
     )
 
 

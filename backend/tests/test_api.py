@@ -137,6 +137,23 @@ def test_chat_names_the_missing_provider_key_instead_of_a_generic_llm_error(clie
     assert "OPENAI_API_KEY" in body["message"]
 
 
+def test_daily_cap_answers_429_without_calling_the_model(client, monkeypatch):
+    """The daily quota is a spend guard, so it must short-circuit the request."""
+    from app.routes import chat as chat_routes
+
+    def spent(username):  # noqa: ARG001
+        raise ApiError(429, "DAILY_LIMIT_REACHED", "Daily limit reached.")
+
+    monkeypatch.setattr(chat_routes, "consume_daily_quota", spent)
+
+    response = client.post(
+        "/api/chat", json={"message": "How many customers do we have?"}
+    )
+
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "DAILY_LIMIT_REACHED"
+
+
 def test_unknown_field_in_insert_request_is_rejected(client):
     response = client.post(
         "/api/execute-insert",

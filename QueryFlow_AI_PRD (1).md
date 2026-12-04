@@ -195,13 +195,13 @@ INSERT INTO orders (customer_id, product_id, quantity, total_amount, status, ord
 Replace the example passwords before any non-local use, and replace `%` with the app host if not using Docker.
 
 ```sql
-CREATE USER IF NOT EXISTS 'qf_reader'@'%' IDENTIFIED BY 'REDACTED-reader-password';
+CREATE USER IF NOT EXISTS 'qf_reader'@'%' IDENTIFIED BY 'change-me-reader';
 GRANT SELECT ON queryflow.customers TO 'qf_reader'@'%';
 GRANT SELECT ON queryflow.products  TO 'qf_reader'@'%';
 GRANT SELECT ON queryflow.orders    TO 'qf_reader'@'%';
 GRANT SELECT ON queryflow.ai_audit_logs TO 'qf_reader'@'%';
 
-CREATE USER IF NOT EXISTS 'qf_writer'@'%' IDENTIFIED BY 'REDACTED-writer-password';
+CREATE USER IF NOT EXISTS 'qf_writer'@'%' IDENTIFIED BY 'change-me-writer';
 GRANT SELECT, INSERT ON queryflow.customers TO 'qf_writer'@'%';
 GRANT SELECT, INSERT ON queryflow.products  TO 'qf_writer'@'%';
 GRANT SELECT, INSERT ON queryflow.orders    TO 'qf_writer'@'%';
@@ -596,9 +596,9 @@ DB_HOST=localhost
 DB_PORT=3306
 DB_NAME=queryflow
 DB_READ_USER=qf_reader
-DB_READ_PASSWORD=REDACTED-reader-password
+DB_READ_PASSWORD=change-me-reader
 DB_WRITE_USER=qf_writer
-DB_WRITE_PASSWORD=REDACTED-writer-password
+DB_WRITE_PASSWORD=change-me-writer
 
 DEFAULT_PROVIDER=gemini
 DEFAULT_MODEL=gemini-2.5-flash

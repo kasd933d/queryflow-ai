@@ -14,10 +14,8 @@ Usage (from `backend/`):
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
-from urllib.parse import quote_plus
 
 from sqlalchemy import create_engine
 
@@ -27,16 +25,6 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.config import settings  # noqa: E402
 from app.services.audit import purge_old_logs  # noqa: E402
-
-
-def admin_database_url() -> str:
-    user = os.environ.get("DB_ADMIN_USER", "root")
-    password = os.environ.get("DB_ADMIN_PASSWORD", "")
-    return (
-        "mysql+pymysql://"
-        f"{quote_plus(user)}:{quote_plus(password)}"
-        f"@{settings.db_host}:{settings.db_port}/{settings.db_name}?charset=utf8mb4"
-    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -60,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         print("FAILED: --days must be at least 1.")
         return 2
 
-    user = os.environ.get("DB_ADMIN_USER", "root")
+    user = settings.db_admin_user
     print("QueryFlow AI - audit retention purge")
     print(f"  database: {settings.db_name} @ {settings.db_host}:{settings.db_port}")
     print(f"  account : {user} (admin; app accounts cannot DELETE)")
@@ -68,7 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  mode    : {'dry run' if args.dry_run else 'delete'}")
     print()
 
-    engine = create_engine(admin_database_url(), pool_pre_ping=True)
+    engine = create_engine(
+        settings.admin_database_url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 10, **settings.ssl_connect_args},
+    )
     try:
         with engine.begin() as connection:
             affected = purge_old_logs(connection, args.days, dry_run=args.dry_run)

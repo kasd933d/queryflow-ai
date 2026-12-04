@@ -11,28 +11,39 @@ requires an editable preview and an explicit **Confirm & Insert into MySQL** cli
 - **Frontend:** React 18, Vite, Tailwind CSS 3, lucide-react, Vitest
 - **LLM providers:** Gemini, OpenAI or Groq (selected in the header, keys stay server-side)
 
-## Setup (10 commands)
+## Setup (no Docker)
 
 ```bash
-# 1. Database (run from the project root)
+# 1. Database (run from the project root, as a MySQL admin)
 mysql -u root -p < db/schema.sql
 mysql -u root -p < db/seed.sql
+#    Edit db/grants.sql first: replace the three CHANGE_ME_* passwords.
 mysql -u root -p < db/grants.sql
 
-# 2. Backend
-cp .env.example .env            # then set APP_SECRET_KEY and at least one provider API key
+# 2. Configuration
+cp .env.example .env
+#    Fill in APP_SECRET_KEY (`openssl rand -hex 32`), the three DB passwords you
+#    just set in db/grants.sql, and at least one provider API key.
+#    The app refuses to start with blanks, so a half-configured deployment fails
+#    immediately instead of running with a known default.
+
+# 3. Backend
 cd backend && python -m venv .venv
 .venv/Scripts/activate          # Windows; use `source .venv/bin/activate` on macOS/Linux
 pip install -r requirements.txt
 python scripts/create_user.py --username sara   # prompts for a password; one per person
 uvicorn app.main:app --reload   # http://localhost:8000
 
-# 3. Frontend (new terminal, from the project root)
+# 4. Frontend (new terminal, from the project root)
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
 Open <http://localhost:5173> and sign in with the account created above. The API docs are at
-<http://localhost:8000/docs>.
+<http://localhost:8000/docs>. In development the Vite dev server proxies `/api` to
+`http://127.0.0.1:8000`, so the SPA uses a relative API path and no `VITE_API_URL` is needed.
+
+Nothing in the runtime uses Docker: the database runs as a normal MySQL service (XAMPP MariaDB
+locally, a managed MySQL in the cloud) and the API is a plain uvicorn process.
 
 ## Database accounts
 
@@ -41,7 +52,7 @@ Open <http://localhost:5173> and sign in with the account created above. The API
 | Account | Rights | Used for |
 | --- | --- | --- |
 | `qf_reader` | `SELECT` on `customers`, `products`, `orders`, plus `SELECT` on `app_users` for login | every generated read query, sign-in lookup |
-| `qf_writer` | `SELECT, INSERT` on the data tables; all rights on `insert_idempotency` | confirmed inserts, dedupe rows |
+| `qf_writer` | `SELECT, INSERT` on the data tables; all rights on `insert_idempotency`; `SELECT, INSERT, UPDATE` on `llm_daily_usage` | confirmed inserts, dedupe rows, the daily LLM counter |
 | `qf_audit` | `SELECT, INSERT` on `ai_audit_logs` only | audit rows and `GET /api/logs` |
 
 The audit table holds raw prompts, so it has its own account: neither data account can read or write
@@ -49,7 +60,8 @@ it, and a guard bug in the read path cannot reach the prompts. No account can `U
 `ai_audit_logs`, so audit rows are append-only; `qf_writer`'s `UPDATE`/`DELETE` covers only the
 `insert_idempotency` rows it claims and releases. The audit log lives in `ai_audit_logs` (`system: true` in
 the schema explorer). Grants are additive, so an existing install must also run
-`REVOKE SELECT ON queryflow.ai_audit_logs FROM 'qf_reader'@'%';` (and the same for `qf_writer`) once.
+`REVOKE SELECT ON queryflow.ai_audit_logs FROM 'qf_reader'@'%';` (and the same for `qf_writer`) once,
+using whichever host your accounts were created with (`db/grants.sql` defaults to `localhost`).
 
 ## Sign-in and per-user identity
 
@@ -94,6 +106,16 @@ GRANT SELECT ON queryflow.app_users TO 'qf_reader'@'%';
 -- Sessions can be revoked (see the script above); without this column the login
 -- lookup and every authenticated request fail.
 ALTER TABLE app_users ADD COLUMN session_epoch INT UNSIGNED NOT NULL DEFAULT 0;
+
+-- Public deployments: the per-user daily LLM counter, plus the writer's grant.
+CREATE TABLE IF NOT EXISTS llm_daily_usage (
+  app_user VARCHAR(64) NOT NULL,
+  usage_date DATE NOT NULL,
+  request_count INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (app_user, usage_date)
+) ENGINE=InnoDB;
+GRANT SELECT, INSERT, UPDATE ON queryflow.llm_daily_usage TO 'qf_writer'@'%';
+-- (use the host your grants use: '%' for a hosted database, 'localhost' locally)
 ```
 
 Rows written before this change keep `app_user = 'system'`, so they will not appear in any user's
@@ -154,9 +176,11 @@ a live routing check. Without a real key it exits `2` and records nothing.
 
 `backend/tests/test_insert_live_db.py` is the one exception: it builds a real order preview, confirms
 it through `POST /api/execute-insert`, checks the computed `total_amount` and the `SUCCESS` audit row,
-then deletes the test row. It runs when the seed database is reachable and skips otherwise. Cleanup
-needs `DELETE`, which `qf_writer` deliberately lacks, so the test uses `DB_ADMIN_USER` /
-`DB_ADMIN_PASSWORD` (defaults: `root` with an empty password, as XAMPP ships).
+then deletes the test row. It runs when the seed database is reachable and skips otherwise. It creates
+its own temporary account (random username and password) and signs in with it, then deletes it — no
+fixture account with a shared password exists in the schema, the seed data or the tests. Cleanup needs
+`DELETE`, which `qf_writer` deliberately lacks, so the test uses `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD`
+(defaults: `root` with an empty password, as XAMPP ships locally).
 
 ## Live provider check (optional)
 
@@ -196,7 +220,14 @@ per prompt; the insert prompt only creates a preview, so seed data is not change
   ignored). MySQL 8 enforces them. MariaDB also reports `int(10) unsigned` rather than `int unsigned`
   in the schema explorer — purely cosmetic.
 - Rate limits are per signed-in user (`RATE_LIMIT_PER_MINUTE`, default 30/min) on `/chat` and
-  `/execute-insert`, keyed by the session token with the client IP as the fallback.
+  `/execute-insert`, keyed by the session token with the client IP as the fallback. `/api/chat`
+  additionally has a per-IP ceiling (`RATE_LIMIT_PER_IP_PER_MINUTE`, default 20/min, using
+  `X-Forwarded-For` behind a proxy) so one account cannot farm provider credits and one IP cannot
+  create many accounts to do it. Both are in-process per worker.
+- Every chat call also spends from a MySQL-backed daily counter
+  (`LLM_DAILY_LIMIT_PER_USER`, default 100 per UTC day, `0` disables it). The counter survives
+  restarts and is shared across workers; a spent cap answers `429 DAILY_LIMIT_REACHED` before the
+  model is contacted. That table is the cost ceiling of a public deployment.
 - `/api/health` reports `degraded` (amber in the header) when the data connection works but the
   audit account does not, because no request could then be recorded.
 - Audit rows contain prompts, which may include personal data. Email addresses and phone numbers are
@@ -213,6 +244,106 @@ per prompt; the insert prompt only creates a preview, so seed data is not change
 - The app never sends API keys or DB passwords to the browser, and text from the model or database
   is rendered as React text only (no `dangerouslySetInnerHTML`).
 
+## Configuration reference
+
+Every backend value comes from `.env` at the project root (or the process environment, which takes
+precedence). `.env` is git-ignored; `.env.example` lists the same keys with placeholders only.
+
+| Variable | Example | Purpose |
+| --- | --- | --- |
+| `APP_ENV` | `development` / `production` | Production means INFO logging and no verbose error text in responses. |
+| `APP_SECRET_KEY` | `openssl rand -hex 32` | Signs session tokens and insert-preview tokens. Required, 32+ chars. |
+| `CORS_ORIGINS` | `https://app.example.com` | Comma-separated browser origins allowed to call the API. `*` is refused outside development. |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | `localhost`, `3306`, `queryflow` | MySQL server the schema was imported into. |
+| `DB_READ_USER` / `DB_READ_PASSWORD` | `qf_reader` | SELECT-only account for generated queries and the sign-in lookup. |
+| `DB_WRITE_USER` / `DB_WRITE_PASSWORD` | `qf_writer` | Confirmed inserts, dedupe rows, daily LLM counter. |
+| `DB_AUDIT_USER` / `DB_AUDIT_PASSWORD` | `qf_audit` | Audit rows only (`ai_audit_logs`). |
+| `DB_SSL_CA` | `/etc/secrets/ca.pem` | CA certificate for a hosted MySQL; empty for a local server. |
+| `DB_SSL_VERIFY_IDENTITY` | `true` | Verify the server certificate hostname. |
+| `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | `root`, empty | Operator scripts only (`create_user`, `revoke_sessions`, `purge_audit_logs`), never the app. |
+| `DEFAULT_PROVIDER`, `DEFAULT_MODEL` | `gemini`, `gemini-3.5-flash-lite` | Provider/model the UI starts on. |
+| `GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY` | empty | Server-side provider keys; empty disables that provider. |
+| `GEMINI_MODELS`, `OPENAI_MODELS`, `GROQ_MODELS` | comma separated | Model catalog; the first entry is that provider's default. |
+| `RATE_LIMIT_PER_MINUTE` | `30` | Per-user requests/minute on `/chat` and `/execute-insert`. |
+| `RATE_LIMIT_PER_IP_PER_MINUTE` | `20` | Extra per-IP ceiling on `/api/chat`. |
+| `LLM_DAILY_LIMIT_PER_USER` | `100` | LLM calls per user per UTC day. |
+| `MAX_ROWS` | `500` | Row cap for a generated SELECT. |
+| `QUERY_TIMEOUT_MS` | `10000` | Per-query MySQL timeout where the server supports one. |
+| `PREVIEW_TTL_MINUTES` | `15` | How long an insert preview stays confirmable. |
+| `CLARIFICATION_MAX_ROUNDS` | `2` | Follow-up questions the model may ask. |
+| `HISTORY_MAX_MESSAGES` | `10` | Conversation turns sent with each prompt. |
+| `AUDIT_RETENTION_DAYS` | `90` | Window for `scripts/purge_audit_logs.py`. |
+| `SESSION_TTL_MINUTES` | `720` | Sign-in lifetime. |
+| `VITE_API_URL` | `https://api.example.com` | **Frontend** build-time setting (`frontend/.env` or the host's dashboard). Empty = same origin. |
+
+## Deploying for public use
+
+The stack has three parts that deploy independently: a MySQL database, the FastAPI service and the
+static React build. No Docker anywhere.
+
+**1. MySQL.** Aiven, TiDB Cloud and Railway all work (managed MySQL 8). Import the schema and the
+least-privilege accounts, then hand the API the credentials:
+
+```bash
+mysql -h <host> -P <port> -u <admin> -p < db/schema.sql
+mysql -h <host> -P <port> -u <admin> -p < db/grants.sql   # after editing the CHANGE_ME passwords
+mysql -h <host> -P <port> -u <admin> -p < db/seed.sql     # optional demo rows
+```
+
+Because the API connects from another machine, change `localhost` to `%` in `db/grants.sql` (and make
+sure the provider's firewall only allows your API host). Set `DB_HOST`, `DB_PORT`, `DB_NAME`, the
+three account pairs and `DB_SSL_CA` to the CA file the provider gives you. Leaving `DB_SSL_CA` empty
+means "no TLS", which a hosted MySQL will normally refuse — that is the intended nudge.
+
+**2. First admin user.** No account exists after a fresh import, and no app account may write
+`app_users`, so run the script once against the cloud database from your machine (the script reads
+the same `.env`, including `DB_SSL_CA`):
+
+```bash
+cd backend
+DB_HOST=<host> DB_PORT=<port> DB_NAME=queryflow DB_SSL_CA=./ca.pem \
+  python scripts/create_user.py --username admin
+# prompts twice: password, no echo; resets the password (and signs out) if the user exists
+```
+
+Further users are created the same way; `scripts/revoke_sessions.py --username <name>` signs one out
+without changing the password.
+
+**3. API on Render.** `render.yaml` is a blueprint for a Python web service (`rootDir: backend`,
+start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/api/health`).
+Secrets marked `sync: false` are pasted into the Render dashboard. Any other host works too: install
+`backend/requirements.txt` and run the same command (`backend/Procfile` has it for hosts that read
+one). Set `APP_ENV=production` and `CORS_ORIGINS` to the SPA's origin.
+
+**4. Frontend on Vercel or Netlify.** Root directory `frontend`, build `npm run build`, output `dist`.
+`frontend/vercel.json` adds the SPA rewrite so a deep link serves `index.html`. Set `VITE_API_URL` to
+the API origin (`https://queryflow-api.onrender.com`) in the host's environment variables — it is
+baked in at build time, so change it before building, and redeploy after changing it. Netlify uses
+the same build/output and a `[[redirects]]` rule equivalent to the Vercel rewrite.
+
+**5. Check it.** Load the SPA, sign in, ask one question, and confirm `GET /api/health` reports
+`status: "ok"` with `database.connected: true`. If the browser shows a CORS error, `CORS_ORIGINS`
+does not list the SPA's exact origin (scheme included, no trailing slash).
+
+Rate limits and the daily cap are in-process/DB-backed respectively: run **one** worker (the default)
+for the per-minute limiter to be exact across clients, and keep `LLM_DAILY_LIMIT_PER_USER` low enough
+that a busy day cannot drain your provider credits.
+
+## Secrets in this repository
+
+The history and the working tree contain **no** provider API keys, database passwords, signing keys or
+demo account. Specifically:
+
+- `.env` has never been committed (it is in `.gitignore`, along with `.env.local` and `.dev.vars`).
+- `.env.example` holds placeholders only; `backend/app/config.py` has no default password or secret
+  and refuses to start when one is blank, so a copied template cannot run by accident.
+- `db/grants.sql` ships `CHANGE_ME_*` placeholders that must be replaced before it is executed.
+- Tests need no credentials: the unit/API suites patch MySQL, and the opt-in live test creates a
+  temporary account with a random password instead of reusing a fixture login.
+
+If you fork this and ever commit a real key, rotate it at the provider first, then rewrite history
+(`git filter-repo --invert-paths --path .env`) — deleting it in a later commit is not enough.
+
 ## Project layout
 
 ```
@@ -223,6 +354,9 @@ backend/app/services/ router, sql_guard, insert_guard, schema_service, audit, to
 backend/app/routes/ auth, chat, insert, schema, logs, health
 backend/tests/      guard, insert, schema, token, auth, router and HTTP tests
 frontend/src/       api client, hooks, components, utils, tests
+render.yaml         Render blueprint for the API
+backend/Procfile    one-line start command for hosts that read one
+frontend/vercel.json  SPA build + rewrite for Vercel
 ```
 
 ## Troubleshooting

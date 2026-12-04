@@ -1,0 +1,75 @@
+# Render blueprint for the QueryFlow AI API — no Docker, a plain Python service.
+# The frontend is deployed separately (Vercel/Netlify); point its VITE_API_URL at
+# this service's URL and add that origin to CORS_ORIGINS.
+#
+# Values marked `sync: false` are secrets you paste into the Render dashboard when
+# the blueprint is applied. Do not commit them.
+services:
+  - type: web
+    name: queryflow-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: APP_ENV
+        value: production
+      # Render generates this once and keeps it as a secret. Rotating it signs
+      # every user out and invalidates outstanding insert previews.
+      - key: APP_SECRET_KEY
+        generateValue: true
+      # The deployed SPA origin, e.g. https://queryflow-ai.vercel.app
+      - key: CORS_ORIGINS
+        sync: false
+
+      # Hosted MySQL (Aiven, TiDB Cloud, Railway ...).
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_NAME
+        value: queryflow
+      - key: DB_READ_USER
+        sync: false
+      - key: DB_READ_PASSWORD
+        sync: false
+      - key: DB_WRITE_USER
+        sync: false
+      - key: DB_WRITE_PASSWORD
+        sync: false
+      - key: DB_AUDIT_USER
+        sync: false
+      - key: DB_AUDIT_PASSWORD
+        sync: false
+      # Provider CA certificate, e.g. /etc/secrets/ca.pem (Render secret file).
+      - key: DB_SSL_CA
+        sync: false
+
+      - key: DEFAULT_PROVIDER
+        value: gemini
+      - key: DEFAULT_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_MODELS
+        value: gemini-3.5-flash-lite,gemini-3.5-flash
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+
+      # Public-app abuse protection.
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "30"
+      - key: RATE_LIMIT_PER_IP_PER_MINUTE
+        value: "20"
+      - key: LLM_DAILY_LIMIT_PER_USER
+        value: "100"
+      - key: MAX_ROWS
+        value: "500"
+      - key: SESSION_TTL_MINUTES
+        value: "720"

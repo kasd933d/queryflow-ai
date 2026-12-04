@@ -1,13 +1,8 @@
-// Follow the host the app was opened on (localhost vs 127.0.0.1), so a page loaded
-// from 127.0.0.1 never calls an IPv6-only `localhost` that nothing listens on.
-function defaultBaseUrl() {
-  if (typeof window === 'undefined' || !window.location) return 'http://127.0.0.1:8000';
-  // `localhost` can resolve to IPv6 ::1, where uvicorn does not listen.
-  const hostname = window.location.hostname === 'localhost' ? '127.0.0.1' : window.location.hostname;
-  return `http://${hostname}:8000`;
-}
-
-const BASE_URL = (import.meta.env.VITE_API_BASE_URL || defaultBaseUrl()).replace(/\/+$/, '');
+// The API origin is deployment configuration, not a hard-coded host: set
+// VITE_API_URL at build time (frontend/.env locally, the host's env vars on
+// Vercel/Netlify). Empty means "same origin", which is what a reverse-proxied
+// deployment uses; in local dev the Vite proxy forwards /api to the backend.
+const BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 const SESSION_KEY = 'queryflow-session';
 
 function readStoredToken() {

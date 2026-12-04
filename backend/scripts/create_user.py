@@ -4,8 +4,9 @@ Usage:
     cd backend && python scripts/create_user.py --username sara
 
 The password is read with getpass so it never lands in shell history. Uses the
-admin credentials (DB_ADMIN_USER / DB_ADMIN_PASSWORD, default root / empty)
-because no app account may write app_users.
+admin credentials (DB_ADMIN_USER / DB_ADMIN_PASSWORD from .env, default
+root with an empty password — the local XAMPP default) because no app account may
+write app_users.
 
 Resetting an existing password signs that user out everywhere (the session epoch
 is bumped); use scripts/revoke_sessions.py to sign out without changing it.
@@ -15,10 +16,8 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import os
 import sys
 from pathlib import Path
-from urllib.parse import quote_plus
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -29,14 +28,12 @@ from app.services.auth import hash_password  # noqa: E402
 
 
 def admin_engine():
-    user = os.getenv("DB_ADMIN_USER", "root")
-    password = os.getenv("DB_ADMIN_PASSWORD", "")
-    url = (
-        "mysql+pymysql://"
-        f"{quote_plus(user)}:{quote_plus(password)}"
-        f"@{settings.db_host}:{settings.db_port}/{settings.db_name}?charset=utf8mb4"
+    return create_engine(
+        settings.admin_database_url,
+        pool_pre_ping=True,
+        # TLS when the database is hosted (DB_SSL_CA); empty for local MySQL.
+        connect_args={"connect_timeout": 10, **settings.ssl_connect_args},
     )
-    return create_engine(url, pool_pre_ping=True)
 
 
 def main() -> int:

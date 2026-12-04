@@ -49,6 +49,15 @@ CREATE TABLE insert_idempotency (
   KEY idx_idempotency_expires (expires_at)
 ) ENGINE=InnoDB;
 
+-- Per-user daily LLM counter, so a public deployment cannot be farmed for
+-- provider credits. Written by qf_writer, one row per user per UTC day.
+CREATE TABLE llm_daily_usage (
+  app_user VARCHAR(64) NOT NULL,
+  usage_date DATE NOT NULL,
+  request_count INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (app_user, usage_date)
+) ENGINE=InnoDB;
+
 CREATE TABLE app_users (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   username VARCHAR(64) NOT NULL,

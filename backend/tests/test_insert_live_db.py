@@ -6,27 +6,29 @@ re-validation -> parameterized INSERT on `qf_writer` -> SUCCESS audit row), the
 replay/conflict behaviour of the MySQL idempotency store, and cleanup.
 
 Skipped when MySQL is unreachable. `qf_writer` deliberately has no DELETE right,
-so cleanup uses `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` (default root with an empty
-password, which is what XAMPP uses locally).
+so cleanup uses `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD`. The signed-in account is
+created by the test itself (a random username and password, removed afterwards),
+so no fixture account with a known password exists in any database or in git.
 """
 
 from __future__ import annotations
 
-import os
+import secrets
 import uuid
+from dataclasses import dataclass
 from decimal import Decimal
-from urllib.parse import quote_plus
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 
 from app.config import settings
 from app.db import health_check
 from app.main import app
 from app.schemas import AuditStatus, Intent
 from app.services.audit import log_action
-from app.services.auth import create_session_token
+from app.services.auth import create_session_token, hash_password
 from app.services.insert_guard import build_preview
 
 PROMPT = "Live test: add an order for ali.khan@example.com: 3 Wireless Mouse"
@@ -36,14 +38,27 @@ QUANTITY = 3
 EXPECTED_TOTAL = Decimal("74.97")  # 24.99 x 3, computed by the Insert Guard
 
 
+@dataclass
+class LiveDatabase:
+    """The admin engine plus the throwaway account this run signed in as."""
+
+    engine: Engine
+    username: str
+    user_id: int
+
+    def connect(self):
+        return self.engine.connect()
+
+    def begin(self):
+        return self.engine.begin()
+
+
 def _admin_engine():
-    url = (
-        "mysql+pymysql://"
-        f"{quote_plus(os.environ.get('DB_ADMIN_USER', 'root'))}:"
-        f"{quote_plus(os.environ.get('DB_ADMIN_PASSWORD', ''))}"
-        f"@{settings.db_host}:{settings.db_port}/{settings.db_name}?charset=utf8mb4"
+    return create_engine(
+        settings.admin_database_url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 5, **settings.ssl_connect_args},
     )
-    return create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
 
 
 @pytest.fixture(scope="module")
@@ -59,21 +74,40 @@ def live_db():
         engine.dispose()
         pytest.skip(f"Needs an admin MySQL account to clean up the test row: {exc}")
 
-    yield engine
-    engine.dispose()
+    # A temp account per run: nothing with a known or reusable password exists.
+    username = f"live-test-{uuid.uuid4().hex[:8]}"
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO app_users (username, password_hash) VALUES (%s, %s)",
+            (username, hash_password(secrets.token_urlsafe(24))),
+        )
+        user_id = int(
+            connection.exec_driver_sql(
+                "SELECT id FROM app_users WHERE username = %s", (username,)
+            ).scalar_one()
+        )
+
+    try:
+        yield LiveDatabase(engine=engine, username=username, user_id=user_id)
+    finally:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DELETE FROM app_users WHERE id = %s", (user_id,))
+        engine.dispose()
 
 
-def _signed_client(engine) -> TestClient:
-    """Every insert route requires a session, so sign a test user in.
+def _signed_client(live_db: LiveDatabase) -> TestClient:
+    """Sign the run's temporary account in for the insert routes.
 
-    The token carries the account's current session_epoch: a token minted at a
-    stale epoch is rejected, so a live `revoke_sessions.py` run would break these.
+    The token carries the account's current session_epoch, exactly as a real
+    login does; a token minted at a stale epoch would be rejected.
     """
-    with engine.connect() as connection:
+    with live_db.connect() as connection:
         epoch = connection.exec_driver_sql(
-            "SELECT session_epoch FROM app_users WHERE id = 1"
+            "SELECT session_epoch FROM app_users WHERE id = %s", (live_db.user_id,)
         ).scalar_one()
-    token, _ = create_session_token(1, "live-test", session_epoch=int(epoch))
+    token, _ = create_session_token(
+        live_db.user_id, live_db.username, session_epoch=int(epoch)
+    )
     return TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
 
@@ -81,10 +115,10 @@ def _order_count(connection) -> int:
     return int(connection.exec_driver_sql("SELECT COUNT(*) FROM orders").scalar() or 0)
 
 
-def _cleanup(engine, order_id, audit_ids: list[int], idempotency_key: str) -> None:
+def _cleanup(live_db, order_id, audit_ids: list[int], idempotency_key: str) -> None:
     """Remove the order, audit rows and idempotency row this test produced."""
     placeholders = ", ".join(["%s"] * len(audit_ids))
-    with engine.begin() as connection:
+    with live_db.begin() as connection:
         connection.exec_driver_sql("DELETE FROM orders WHERE id = %s", (order_id,))
         connection.exec_driver_sql(
             "DELETE FROM insert_idempotency WHERE idempotency_key = %s", (idempotency_key,)
@@ -94,7 +128,7 @@ def _cleanup(engine, order_id, audit_ids: list[int], idempotency_key: str) -> No
         )
         # The mismatch path audits a BLOCKED row without returning its id.
         connection.exec_driver_sql(
-            "DELETE FROM ai_audit_logs WHERE app_user = %s", ("live-test",)
+            "DELETE FROM ai_audit_logs WHERE app_user = %s", (live_db.username,)
         )
 
 
