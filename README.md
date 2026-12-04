@@ -286,14 +286,20 @@ least-privilege accounts, then hand the API the credentials:
 
 ```bash
 mysql -h <host> -P <port> -u <admin> -p < db/schema.sql
-mysql -h <host> -P <port> -u <admin> -p < db/grants.sql   # after editing the CHANGE_ME passwords
-mysql -h <host> -P <port> -u <admin> -p < db/seed.sql     # optional demo rows
+mysql -h <host> -P <port> -u <admin> -p < db/grants_cloud.sql   # after editing the CHANGE_ME passwords
+mysql -h <host> -P <port> -u <admin> -p < db/seed.sql           # optional demo rows
 ```
 
-Because the API connects from another machine, change `localhost` to `%` in `db/grants.sql` (and make
-sure the provider's firewall only allows your API host). Set `DB_HOST`, `DB_PORT`, `DB_NAME`, the
-three account pairs and `DB_SSL_CA` to the CA file the provider gives you. Leaving `DB_SSL_CA` empty
-means "no TLS", which a hosted MySQL will normally refuse — that is the intended nudge.
+The API connects from another machine, so use `db/grants_cloud.sql`: it creates the same three
+least-privilege accounts with host `%`, while `db/grants.sql` creates them `@'localhost'`, which a
+hosted MySQL never matches for a client arriving from Render. `%` means "any host that can reach
+the server", so keep the provider's IP allowlist or firewall limited to your API host. Set
+`DB_HOST`, `DB_PORT`, `DB_NAME`, the three account pairs and `DB_SSL_CA` to the CA file the
+provider gives you. Leaving `DB_SSL_CA` empty means "no TLS", which a hosted MySQL will normally
+refuse — that is the intended nudge.
+
+`DEPLOY.md` has the full runbook: the exact variable tables per platform, the order of the steps,
+a post-deploy smoke test, free-tier behaviour and how to keep the public demo safe.
 
 **2. First admin user.** No account exists after a fresh import, and no app account may write
 `app_users`, so run the script once against the cloud database from your machine (the script reads
@@ -302,6 +308,7 @@ the same `.env`, including `DB_SSL_CA`):
 ```bash
 cd backend
 DB_HOST=<host> DB_PORT=<port> DB_NAME=queryflow DB_SSL_CA=./ca.pem \
+  DB_ADMIN_USER=<admin> DB_ADMIN_PASSWORD=<admin password> \
   python scripts/create_user.py --username admin
 # prompts twice: password, no echo; resets the password (and signs out) if the user exists
 ```
@@ -337,7 +344,8 @@ demo account. Specifically:
 - `.env` has never been committed (it is in `.gitignore`, along with `.env.local` and `.dev.vars`).
 - `.env.example` holds placeholders only; `backend/app/config.py` has no default password or secret
   and refuses to start when one is blank, so a copied template cannot run by accident.
-- `db/grants.sql` ships `CHANGE_ME_*` placeholders that must be replaced before it is executed.
+- `db/grants.sql` and `db/grants_cloud.sql` ship `CHANGE_ME_*` placeholders that must be replaced
+  before either is executed.
 - Tests need no credentials: the unit/API suites patch MySQL, and the opt-in live test creates a
   temporary account with a random password instead of reusing a fixture login.
 
@@ -347,13 +355,15 @@ If you fork this and ever commit a real key, rotate it at the provider first, th
 ## Project layout
 
 ```
-db/                 schema.sql, seed.sql, grants.sql
+db/                 schema.sql, seed.sql, grants.sql, grants_cloud.sql (host '%')
 backend/app/        config, db, schemas, errors, limiter, main
 backend/app/llm/    provider adapters + prompts (Gemini, OpenAI, Groq)
 backend/app/services/ router, sql_guard, insert_guard, schema_service, audit, tokens
 backend/app/routes/ auth, chat, insert, schema, logs, health
 backend/tests/      guard, insert, schema, token, auth, router and HTTP tests
 frontend/src/       api client, hooks, components, utils, tests
+DEPLOY.md           deployment runbook: env vars, checklist, smoke tests
+db/grants_cloud.sql  least-privilege accounts for a hosted MySQL (host '%')
 render.yaml         Render blueprint for the API
 backend/Procfile    one-line start command for hosts that read one
 frontend/vercel.json  SPA build + rewrite for Vercel
