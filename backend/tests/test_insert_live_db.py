@@ -63,9 +63,17 @@ def live_db():
     engine.dispose()
 
 
-def _signed_client() -> TestClient:
-    """Every insert route requires a session, so sign a test user in."""
-    token, _ = create_session_token(1, "live-test")
+def _signed_client(engine) -> TestClient:
+    """Every insert route requires a session, so sign a test user in.
+
+    The token carries the account's current session_epoch: a token minted at a
+    stale epoch is rejected, so a live `revoke_sessions.py` run would break these.
+    """
+    with engine.connect() as connection:
+        epoch = connection.exec_driver_sql(
+            "SELECT session_epoch FROM app_users WHERE id = 1"
+        ).scalar_one()
+    token, _ = create_session_token(1, "live-test", session_epoch=int(epoch))
     return TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
 
@@ -91,7 +99,7 @@ def _cleanup(engine, order_id, audit_ids: list[int], idempotency_key: str) -> No
 
 
 def test_confirmed_order_insert_writes_one_row_with_computed_total(live_db):
-    client = _signed_client()
+    client = _signed_client(live_db)
     idempotency_key = str(uuid.uuid4())
     values = {
         "customer_email": CUSTOMER_EMAIL,
@@ -211,7 +219,7 @@ def test_confirmed_order_insert_writes_one_row_with_computed_total(live_db):
 
 
 def test_duplicate_customer_email_is_rejected_without_writing(live_db):
-    client = _signed_client()
+    client = _signed_client(live_db)
     idempotency_key = str(uuid.uuid4())
     values = {"name": "Ali Khan Copy", "email": CUSTOMER_EMAIL}
 

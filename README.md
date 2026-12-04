@@ -61,6 +61,10 @@ The PRD lists multi-user authentication as a v1 non-goal; it was added at the ow
   an HMAC-SHA256 session token (id, username, expiry). Login is limited to 10 attempts/minute per IP.
 - `GET /api/auth/me` returns the current identity. There is no session table: signing out is the
   browser dropping the token, and every token expires after `SESSION_TTL_MINUTES` (default 720).
+  Every token also carries the user's `session_epoch`, which `require_user` compares with the stored
+  value on each request, so a deactivated account is locked out at once and
+  `python scripts/revoke_sessions.py --username sara` (or `--all`) ends that user's issued tokens
+  without touching the password; resetting a password does the same for that account.
 - Missing or invalid tokens get `401 AUTH_REQUIRED` / `401 AUTH_INVALID` with `WWW-Authenticate: Bearer`.
   The SPA shows the sign-in screen again on any 401.
 - `POST /api/chat`, `/api/execute-insert` and `/api/cancel-insert` record the signed-in username in
@@ -79,6 +83,7 @@ CREATE TABLE IF NOT EXISTS app_users (
   username VARCHAR(64) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  session_epoch INT UNSIGNED NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_app_users_username (username)
 ) ENGINE=InnoDB;
@@ -86,10 +91,15 @@ ALTER TABLE ai_audit_logs
   ADD COLUMN app_user VARCHAR(64) NOT NULL DEFAULT 'system' AFTER execution_status,
   ADD KEY idx_audit_user (app_user, id);
 GRANT SELECT ON queryflow.app_users TO 'qf_reader'@'%';
+-- Sessions can be revoked (see the script above); without this column the login
+-- lookup and every authenticated request fail.
+ALTER TABLE app_users ADD COLUMN session_epoch INT UNSIGNED NOT NULL DEFAULT 0;
 ```
 
 Rows written before this change keep `app_user = 'system'`, so they will not appear in any user's
 scoped feed. `SESSION_TTL_MINUTES` and the signing key (`APP_SECRET_KEY`) are the only knobs.
+Tokens issued before the `session_epoch` column existed carry no epoch and count as epoch 0, so
+adding it signs nobody out.
 
 ## How a request flows
 

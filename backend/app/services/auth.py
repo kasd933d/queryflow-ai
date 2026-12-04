@@ -7,6 +7,11 @@ username recorded on every audit row so the audit panel can be scoped to it.
 
 There is no session table: tokens are stateless and self-expiring, so signing
 out is the client dropping its token. The signing key is `APP_SECRET_KEY`.
+
+Because a token cannot be deleted, each one also carries the user's
+`session_epoch`, and `require_user` compares it with the stored value. Bumping
+the epoch (scripts/revoke_sessions.py) or deactivating the account therefore
+ends every issued token immediately instead of at its expiry.
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ import hashlib
 import hmac
 import json
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Header
@@ -80,16 +85,25 @@ class SessionUser:
     id: int
     username: str
     expires_at: datetime
+    session_epoch: int = 0
 
 
 def create_session_token(
-    user_id: int, username: str, ttl_minutes: int | None = None
+    user_id: int,
+    username: str,
+    ttl_minutes: int | None = None,
+    session_epoch: int = 0,
 ) -> tuple[str, datetime]:
-    """Return (token, expires_at). The token carries only id, name and expiry."""
+    """Return (token, expires_at). The token carries id, name, expiry and epoch."""
     minutes = settings.session_ttl_minutes if ttl_minutes is None else ttl_minutes
     expires_at = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).replace(microsecond=0)
     payload = json.dumps(
-        {"u": int(user_id), "n": username, "e": int(expires_at.timestamp())},
+        {
+            "u": int(user_id),
+            "n": username,
+            "e": int(expires_at.timestamp()),
+            "v": int(session_epoch),
+        },
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
@@ -114,6 +128,9 @@ def verify_session_token(token: str, now: datetime | None = None) -> SessionUser
         user_id = int(data["u"])
         username = str(data["n"])
         expires_ts = int(data["e"])
+        # Tokens minted before sessions could be revoked carry no epoch: they
+        # behave as epoch 0, so the migration signs nobody out.
+        session_epoch = int(data.get("v", 0))
     except (ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
         raise AuthError("Your session is invalid. Please sign in again.") from exc
 
@@ -124,7 +141,12 @@ def verify_session_token(token: str, now: datetime | None = None) -> SessionUser
     if (now or datetime.now(timezone.utc)) >= expires_at:
         raise AuthError("Your session has expired. Please sign in again.")
 
-    return SessionUser(id=user_id, username=username, expires_at=expires_at)
+    return SessionUser(
+        id=user_id,
+        username=username,
+        expires_at=expires_at,
+        session_epoch=session_epoch,
+    )
 
 
 def authenticate(username: str, password: str) -> SessionUser | None:
@@ -135,7 +157,7 @@ def authenticate(username: str, password: str) -> SessionUser | None:
 
     with read_connection() as connection:
         row = connection.exec_driver_sql(
-            "SELECT id, username, password_hash FROM app_users"
+            "SELECT id, username, password_hash, session_epoch FROM app_users"
             " WHERE username = %s AND is_active = 1",
             (username,),
         ).mappings().first()
@@ -150,7 +172,24 @@ def authenticate(username: str, password: str) -> SessionUser | None:
         id=int(row["id"]),
         username=str(row["username"]),
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=settings.session_ttl_minutes),
+        session_epoch=int(row["session_epoch"]),
     )
+
+
+def session_identity(user_id: int) -> tuple[str, bool, int] | None:
+    """Return (username, is_active, session_epoch), or None when the user is gone."""
+    with read_connection() as connection:
+        row = connection.exec_driver_sql(
+            "SELECT username, is_active, session_epoch FROM app_users WHERE id = %s",
+            (int(user_id),),
+        ).mappings().first()
+    if row is None:
+        return None
+    return str(row["username"]), bool(row["is_active"]), int(row["session_epoch"])
+
+
+def _unauthorized(message: str, code: str = "AUTH_INVALID") -> ApiError:
+    return ApiError(401, code, message, headers={"WWW-Authenticate": "Bearer"})
 
 
 def require_user(authorization: str | None = Header(default=None)) -> SessionUser:
@@ -161,18 +200,19 @@ def require_user(authorization: str | None = Header(default=None)) -> SessionUse
     """
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
-        raise ApiError(
-            401,
-            "AUTH_REQUIRED",
-            "Sign in to use QueryFlow AI.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _unauthorized("Sign in to use QueryFlow AI.", "AUTH_REQUIRED")
     try:
-        return verify_session_token(token.strip())
+        user = verify_session_token(token.strip())
     except AuthError as exc:
-        raise ApiError(
-            401,
-            "AUTH_INVALID",
-            str(exc),
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+        raise _unauthorized(str(exc)) from exc
+
+    # One primary-key lookup per request: a token stays valid only while the
+    # account is active and its epoch still matches. A missing row means the
+    # account was deleted, which is treated the same as deactivation.
+    username, is_active, session_epoch = session_identity(user.id) or ("", False, 0)
+    if not is_active:
+        raise _unauthorized("This account is no longer active. Please sign in again.")
+    if session_epoch != user.session_epoch:
+        raise _unauthorized("Your session was signed out. Please sign in again.")
+
+    return replace(user, username=username, session_epoch=session_epoch)

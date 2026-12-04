@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -92,21 +94,31 @@ def test_expired_session_token_is_rejected():
 
 
 def test_authenticate_accepts_the_right_password(monkeypatch):
-    row = {"id": 3, "username": "sara", "password_hash": auth.hash_password("hunter22")}
+    row = {
+        "id": 3,
+        "username": "sara",
+        "password_hash": auth.hash_password("hunter22"),
+        "session_epoch": 4,
+    }
     connection = FakeConnection(row)
     use_connection(monkeypatch, connection)
 
     user = auth.authenticate("sara", "hunter22")
 
     assert user is not None
-    assert (user.id, user.username) == (3, "sara")
+    assert (user.id, user.username, user.session_epoch) == (3, "sara", 4)
     sql, params = connection.calls[0]
     assert "FROM app_users" in sql and "is_active = 1" in sql
     assert params == ("sara",)
 
 
 def test_authenticate_rejects_a_wrong_password_and_unknown_user(monkeypatch):
-    row = {"id": 3, "username": "sara", "password_hash": auth.hash_password("hunter22")}
+    row = {
+        "id": 3,
+        "username": "sara",
+        "password_hash": auth.hash_password("hunter22"),
+        "session_epoch": 0,
+    }
     use_connection(monkeypatch, FakeConnection(row))
     assert auth.authenticate("sara", "wrong-password") is None
 
@@ -125,12 +137,57 @@ def test_require_user_raises_401_without_a_bearer_token():
     assert wrong_scheme.value.status_code == 401
 
 
-def test_require_user_returns_the_session_user():
+def stub_identity(monkeypatch, identity):
+    monkeypatch.setattr(auth, "session_identity", lambda user_id: identity)
+
+
+def test_require_user_returns_the_session_user(monkeypatch):
     token, _ = auth.create_session_token(9, "imran")
+    stub_identity(monkeypatch, ("imran", True, 0))
 
     user = auth.require_user(f"Bearer {token}")
 
     assert user.username == "imran"
+    assert user.id == 9
+
+
+def test_require_user_rejects_a_token_whose_epoch_was_bumped(monkeypatch):
+    """Revoking a session must not wait for the token to expire."""
+    token, _ = auth.create_session_token(9, "imran")
+    stub_identity(monkeypatch, ("imran", True, 1))
+
+    with pytest.raises(HTTPException) as revoked:
+        auth.require_user(f"Bearer {token}")
+
+    assert revoked.value.status_code == 401
+    assert revoked.value.detail["error"]["code"] == "AUTH_INVALID"
+
+
+def test_require_user_rejects_a_deactivated_or_deleted_account(monkeypatch):
+    token, _ = auth.create_session_token(9, "imran")
+
+    stub_identity(monkeypatch, ("imran", False, 0))
+    with pytest.raises(HTTPException) as inactive:
+        auth.require_user(f"Bearer {token}")
+
+    stub_identity(monkeypatch, None)
+    with pytest.raises(HTTPException) as deleted:
+        auth.require_user(f"Bearer {token}")
+
+    assert inactive.value.status_code == 401
+    assert deleted.value.status_code == 401
+    assert inactive.value.detail["error"]["code"] == "AUTH_INVALID"
+
+
+def test_session_token_without_an_epoch_still_validates():
+    """Tokens issued before revocation existed keep working until they expire."""
+    expires = int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp())
+    payload = json.dumps(
+        {"u": 9, "n": "imran", "e": expires}, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    legacy = f"{auth._b64encode(payload)}.{auth._sign(payload)}"
+
+    assert auth.verify_session_token(legacy).session_epoch == 0
 
 
 def test_rate_limit_key_is_per_user_then_per_ip(monkeypatch):

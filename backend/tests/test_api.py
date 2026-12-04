@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 from app.errors import ApiError
 from app.main import app
 from app.routes import insert as insert_routes
-from app.services.auth import SessionUser, create_session_token
+from app.routes import auth as auth_routes
+from app.services import auth as auth_service
+from app.services.auth import SessionUser
 from app.services.idempotency import payload_hash
 from app.services.tokens import create_preview_token
 
@@ -43,6 +45,21 @@ class FakeIdempotencyStore:
 
 
 @pytest.fixture(autouse=True)
+def stub_session_identity(monkeypatch):
+    """No MySQL: an issued token belongs to an active user at its own epoch."""
+    accounts: dict[int, tuple[str, bool, int]] = {}
+    real_create = auth_service.create_session_token
+
+    def record_issue(user_id, username, ttl_minutes=None, session_epoch=0):
+        accounts[int(user_id)] = (str(username), True, int(session_epoch))
+        return real_create(user_id, username, ttl_minutes, session_epoch)
+
+    monkeypatch.setattr(auth_service, "create_session_token", record_issue)
+    monkeypatch.setattr(auth_routes, "create_session_token", record_issue)
+    monkeypatch.setattr(auth_service, "session_identity", accounts.get)
+
+
+@pytest.fixture(autouse=True)
 def fake_idempotency_store(monkeypatch):
     store = FakeIdempotencyStore()
     monkeypatch.setattr(insert_routes, "idempotency_store", store)
@@ -51,7 +68,7 @@ def fake_idempotency_store(monkeypatch):
 
 @pytest.fixture
 def auth_token():
-    token, _ = create_session_token(1, "tester")
+    token, _ = auth_service.create_session_token(1, "tester")
     return token
 
 
@@ -447,7 +464,7 @@ def test_health_stays_public():
 
 
 def test_tampered_session_token_is_rejected():
-    token, _ = create_session_token(1, "tester")
+    token, _ = auth_service.create_session_token(1, "tester")
     encoded, signature = token.rsplit(".", 1)
     forged = TestClient(
         app, headers={"Authorization": f"Bearer {encoded}.{'0' * len(signature)}"}

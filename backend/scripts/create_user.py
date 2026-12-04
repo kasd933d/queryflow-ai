@@ -6,6 +6,9 @@ Usage:
 The password is read with getpass so it never lands in shell history. Uses the
 admin credentials (DB_ADMIN_USER / DB_ADMIN_PASSWORD, default root / empty)
 because no app account may write app_users.
+
+Resetting an existing password signs that user out everywhere (the session epoch
+is bumped); use scripts/revoke_sessions.py to sign out without changing it.
 """
 
 from __future__ import annotations
@@ -54,10 +57,12 @@ def main() -> int:
     if len(password) < 8:
         parser.error("password must be at least 8 characters")
 
+    # Resetting a password also bumps `session_epoch`, so tokens minted with the
+    # old password stop working immediately.
     statement = (
         "INSERT INTO app_users (username, password_hash, is_active) VALUES (%s, %s, %s)"
         " ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash),"
-        " is_active = VALUES(is_active)"
+        " is_active = VALUES(is_active), session_epoch = session_epoch + 1"
     )
     params = (username, hash_password(password), 0 if args.inactive else 1)
     action = "disabled" if args.inactive else "created or updated"

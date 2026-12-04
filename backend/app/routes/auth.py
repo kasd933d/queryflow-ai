@@ -23,7 +23,9 @@ def login(request: Request, payload: LoginRequest) -> dict:  # noqa: ARG001 - sl
     if user is None:
         raise ApiError(401, "INVALID_CREDENTIALS", "Incorrect username or password.")
 
-    token, expires_at = create_session_token(user.id, user.username)
+    token, expires_at = create_session_token(
+        user.id, user.username, session_epoch=user.session_epoch
+    )
     return {
         "token": token,
         "expires_at": expires_at.isoformat(),
