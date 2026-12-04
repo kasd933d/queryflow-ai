@@ -6,9 +6,9 @@
 --
 --   * ENGINE=InnoDB is parsed and ignored: TiDB always stores rows in TiKV.
 --   * The CHECK (...) constraints are enforced by MySQL 8, but TiDB ignores
---     CHECK unless tidb_enable_check_constraint is ON, which TiDB Cloud does
---     not expose. The API's insert guard validates values server-side, so this
---     is a second line of defence, not the only one.
+--     CHECK while tidb_enable_check_constraint is OFF, which is its default and
+--     which this setup never changes. The API's insert guard validates values
+--     server-side, so this is a second line of defence, not the only one.
 --   * FOREIGN KEY constraints are enforced by TiDB 6.6+ (GA in 8.5). Older
 --     TiDB instances accept the syntax and silently do not enforce it; check
 --     with SHOW CREATE TABLE orders (an ineffective key carries the comment

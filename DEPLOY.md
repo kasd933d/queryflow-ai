@@ -144,8 +144,10 @@ for the client it finds.
 **Schema notes for TiDB** (already handled in `db/schema.sql`):
 
 - `ENGINE=InnoDB` is parsed and ignored — TiDB always stores rows in TiKV.
-- `CHECK (…)` constraints are **not enforced** by TiDB Cloud. The API's insert
-guard validates values server-side; the checks only matter for hand-written SQL.
+- `CHECK (…)` constraints are **not enforced** while TiDB's
+`tidb_enable_check_constraint` is off, which is the default and which this setup
+never changes. The API's insert guard validates values server-side; the checks
+only matter for hand-written SQL.
 - `FOREIGN KEY` is enforced from TiDB 6.6 (GA in 8.5) and adds a little write
 cost. On an older instance the keys exist but do nothing — `SHOW CREATE TABLE
 orders` marks an ineffective key `/* FOREIGN KEY INVALID */`.
