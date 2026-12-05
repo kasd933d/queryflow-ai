@@ -350,6 +350,25 @@ the directory you run it in, which is why the project is deployed from inside
 (a local OIDC token) and a two-line `backend/.gitignore`; all of it is ignored by
 Git, and none of it is uploaded to the deployment.
 
+### Git-connected deploys (optional, one dashboard step)
+
+`vercel link` also connects the GitHub repository, but a Git-triggered build starts
+at the **repository root**, not at the directory you linked from, unless the
+project's **Root Directory** is set. The CLI has no flag for that field, and the
+repo root has no `vercel.json`, so a push fails with
+`[MISSING_SERVICES] Project framework is set to "services", but no services are
+declared`. Both projects are therefore **disconnected from Git** and deploy from the
+CLI, which uploads the directory you run it in.
+
+If you want push-to-deploy instead:
+
+1. Vercel → `queryflow-api` → **Settings → General → Root Directory** → `backend` →
+   **Save**. Same for `queryflow-frontend` → `frontend`.
+2. Reconnect: `vercel git connect` from `backend/` and from `frontend/`.
+
+After that a push to `main` deploys both projects. Keep the CLI path as the
+fallback for when a build needs to be triggered without a commit.
+
 Pushing the variables without printing them (bash; `--force` overwrites):
 
 ```bash
@@ -537,7 +556,9 @@ Spend cap:
 
 ## 11. What only you can do
 
-- **Create the TiDB Cloud (or other MySQL 8) instance and the Vercel projects.**
+- **Create the TiDB Cloud (or other MySQL 8) instance and the Vercel projects**
+  (the projects already exist and deploy from the CLI; only the optional
+  **Root Directory** field in *Settings → General* needs a dashboard visit, §5).
 - Paste the secrets into Vercel (or let the CLI push them from
   `deploy-secrets/vercel-backend-env.txt`), and set `VITE_API_URL`.
 - Click through the **CORS loop** (frontend URL → backend `CORS_ORIGINS` → redeploy).
