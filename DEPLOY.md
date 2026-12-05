@@ -15,9 +15,10 @@ into the repository.
 > **Render and Hugging Face Spaces are retired as deployment routes.** Render asks
 > for a card even on its free web service, and Hugging Face only allows creating a
 > Docker Space on `cpu-basic` with a paid PRO plan (HTTP 402 without it). The
-> `Dockerfile`, `.dockerignore`, `docs/HF_SPACE_README.md`, `render.yaml` and the
-> `deploy-secrets/hf-env.txt` they need are left in the tree as history; nothing
-> here uses them.
+> `Dockerfile`, `.dockerignore`, `docs/HF_SPACE_README.md` and `render.yaml` those
+> routes needed were deleted on 2026-12-05; do not add them back. Nothing in this
+> repository uses Docker, and `deploy-secrets/hf-env.txt` on a machine that ran the
+> old path is a leftover you can delete.
 
 ---
 

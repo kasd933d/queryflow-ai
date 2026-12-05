@@ -377,7 +377,6 @@ db/grants_cloud.sql  least-privilege accounts for a hosted MySQL (host '%')
 backend/vercel.json Vercel project config: region sin1, maxDuration 300
 backend/.vercelignore  keeps .venv/tests out of the function bundle
 backend/Procfile    one-line uvicorn command for hosts that read one
-render.yaml         legacy Render blueprint (no longer the deployment route)
 frontend/vercel.json  SPA build + rewrite for Vercel
 ```
 
