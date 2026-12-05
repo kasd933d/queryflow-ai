@@ -48,9 +48,12 @@ Order:
    `<prefix>.qf_reader`, `<prefix>.qf_writer` and `<prefix>.qf_audit` there.
    Then it tests the TLS connection, creates the `queryflow` database, imports
    `db/schema.sql` and `deploy-secrets/grants_cloud.rendered.sql` under exactly
-   those prefixed names, asks for your admin username and password (password
-   hidden), and verifies the tables, the three accounts' privileges, and that no
-   `test` account exists. Re-running is safe and never prints a password.
+   those prefixed names, creates your first admin from
+   `deploy-secrets/first-admin.env` (`FIRST_ADMIN_USERNAME=` and
+   `FIRST_ADMIN_PASSWORD=`; the script never prompts for it, and fails with a
+   clear message if either line is empty), and verifies the tables, the three
+   accounts' privileges, and that no `test` account exists. Re-running is safe and
+   never prints a password.
 4. **Render.** New → **Blueprint** → this repository, add `ca.pem` as a Secret
    File, paste every line of `deploy-secrets/render-env.txt` into **Environment**
    (fill the blank ones first), then **Deploy**.
@@ -102,7 +105,7 @@ blueprint works without it: Render dashboard → **New → Blueprint** → pick 
 | --- | --- |
 | `APP_SECRET_KEY` | `openssl rand -hex 32` (32+ chars; rotating it signs everyone out and voids open insert previews). |
 | `DB_READ_PASSWORD`, `DB_WRITE_PASSWORD`, `DB_AUDIT_PASSWORD` | `openssl rand -base64 24` — one per account, different values. |
-| First admin password | You choose it; `scripts/create_user.py` prompts with no echo. |
+| First admin password | You choose it; put it in `deploy-secrets/first-admin.env` as `FIRST_ADMIN_PASSWORD=` (read by `scripts/cloud_setup.ps1`, never echoed). |
 
 ### TiDB Cloud Starter (primary database)
 
@@ -285,7 +288,128 @@ Do these in order — each step needs the previous one's output.
 
 ---
 
-## 4. Post-deploy smoke test
+## 4. Hugging Face Spaces backend (Docker, free tier)
+
+Render asks for a card even on its free plan. A Hugging Face **Space** with the
+**Docker** SDK is the alternative implemented in this repository: Hugging Face builds
+the root `Dockerfile` on its own machines (no Docker on yours), installs
+`backend/requirements.txt`, copies `backend/` and runs
+`uvicorn app.main:app --host 0.0.0.0 --port 7860`.
+
+> **Check the plan first.** Hugging Face currently only allows creating a Docker
+> Space on the free `cpu-basic` hardware with a paid plan (PRO for a personal
+> account; without it creation fails with HTTP 402). `cpu-basic` itself costs
+> nothing per hour once the Space exists. If you are not on PRO, this host will also
+> ask for a card, so read §6 before starting.
+
+### 4.1 Create the Space
+
+1. <https://huggingface.co/new-space>.
+2. **Space name** `queryflow-api`; **SDK: Docker**; **Docker template: Blank**;
+   **Hardware: CPU basic (free)**; **Visibility: Public** (free Spaces must be
+   public; the API still requires sign-in, and rate limits apply).
+3. It stays in *Building* or *Runtime error* until code is pushed — expected.
+
+### 4.2 Create the token by hand
+
+You need one token; no other credential is required.
+
+1. <https://huggingface.co/settings/tokens> → **Create new token**.
+2. Name it e.g. `queryflow-space`, permissions **Write** (a fine-grained token
+   needs *Write access to contents of repositories you own*, scoped to this Space).
+3. Copy it immediately — it is shown once. This token is the **password** for the
+   `git push` in 4.3; your username is your Hugging Face user name.
+
+Do not paste the token into this repository, `deploy-secrets/` or a chat.
+
+### 4.3 Push this repository to the Space
+
+The Space is its own git repository on `huggingface.co`, not a mirror of GitHub.
+`git archive` ships only **committed** files, so the gitignored `deploy-secrets/` and
+`*.pem` files cannot travel with it:
+
+```bash
+# from the project root, with the Space checked out next to it
+cd "/e/QueryFlow AI"
+git clone https://huggingface.co/spaces/<owner>/queryflow-api ../hf-space \
+  || (cd ../hf-space && git pull)
+git archive --format=tar HEAD | tar -x -C ../hf-space
+cd ../hf-space
+cp docs/HF_SPACE_README.md README.md    # the Space's front matter: sdk + app_port
+git add -A
+git status --short                     # deploy-secrets/ and *.pem must NOT appear
+git commit -m "Deploy QueryFlow AI API"
+git push                               # username = HF user, password = the token
+```
+
+The push triggers a build; *Logs* shows `pip install` and then `Uvicorn running on
+http://0.0.0.0:7860`. Every later `git push` rebuilds the image, and
+**Settings → Factory reboot** forces one without a code change.
+
+### 4.4 Add the variables
+
+**Settings → Variables and secrets**. `deploy-secrets/hf-env.txt` (gitignored, like
+`render-env.txt`) lists every value ready to copy. Spaces has no *Secret Files*, so
+the CA certificate becomes the text variable `DB_SSL_CA_PEM`; the app writes it to a
+temp file at startup and uses that path instead of `DB_SSL_CA`.
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `APP_ENV` | variable | `production` (also set in the `Dockerfile`). |
+| `APP_SECRET_KEY` | **secret** | The generated key from `app.env`. |
+| `CORS_ORIGINS` | variable | Your frontend origin, e.g. `https://queryflow-ai.vercel.app` — exact, no trailing slash. |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | variables | TiDB values (`gateway01.<region>.prod.aws.tidbcloud.com`, `4000`, `queryflow`). |
+| `DB_READ_USER`, `DB_WRITE_USER`, `DB_AUDIT_USER` | variables | `<prefix>.qf_reader`, `<prefix>.qf_writer`, `<prefix>.qf_audit`. |
+| `DB_READ_PASSWORD`, `DB_WRITE_PASSWORD`, `DB_AUDIT_PASSWORD` | **secrets** | As generated by `cloud_setup.ps1`. |
+| `DB_SSL_CA_PEM` | variable | The whole `ca.pem` text, either multi-line or one line with `\n` escapes (what `hf-env.txt` contains). |
+| `DB_SSL_VERIFY_IDENTITY` | variable | `true`. |
+| `GEMINI_API_KEY` | **secret** | Google AI Studio key. |
+| `DEFAULT_PROVIDER`, `DEFAULT_MODEL`, `GEMINI_MODELS` | variables | `gemini`, `gemini-3.5-flash-lite`, the comma-separated catalogue. |
+| `OPENAI_API_KEY`, `GROQ_API_KEY` | **secrets** | Optional; leave unset to hide those providers. |
+| `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_IP_PER_MINUTE`, `LLM_DAILY_LIMIT_PER_USER`, `MAX_ROWS`, `SESSION_TTL_MINUTES`, `AUDIT_RETENTION_DAYS` | variables | `30`, `20`, `100`, `500`, `720`, `90` — the same ceilings `render.yaml` sets. |
+
+A Space variable is a single-line field, so `DB_SSL_CA_PEM` in `hf-env.txt` is stored
+with literal `\n` between the certificate lines; the backend converts those back to
+real newlines at startup. If your field accepts multiple lines, the plain PEM works
+too. `DB_SSL_CA` (a path) still wins if you ever mount a secret file.
+
+Saving a variable restarts the Space; it is ready again when the header shows
+**Running**.
+
+### 4.5 Point the frontend at it
+
+The API is at `https://<owner>-<space>.hf.space` (note the hyphen between owner and
+Space name; the Space page's *Embed this Space* dialog shows the exact URL).
+
+1. Put that URL into `VITE_API_URL` on Vercel (no trailing slash) and redeploy — the
+   value is baked in at build time.
+2. Put the Vercel origin into `CORS_ORIGINS` here and let the Space restart.
+
+### 4.6 Health check
+
+```bash
+curl -s https://<owner>-<space>.hf.space/api/health
+# {"status":"ok","database":{"connected":true,"name":"queryflow",...,"audit_connected":true},...}
+```
+
+`connected: true` proves the Space reaches TiDB over TLS with `DB_SSL_CA_PEM`; if it
+is `false`, read *Logs* for the PyMySQL error (the usual causes are a wrong CA text
+or a Render/Hugging Face egress address missing from TiDB's **IP Access List** — add
+`0.0.0.0/0` only if you accept that exposure). `/docs` on the same host is the
+OpenAPI UI.
+
+### 4.7 Free-tier behaviour
+
+- `cpu-basic`: 2 vCPU, 16 GB RAM, 50 GB **ephemeral** disk — wiped on restart. All
+  state lives in MySQL, so nothing is lost.
+- The Space pauses after **48 hours without requests**. The next visit wakes it
+  (tens of seconds); the API returns 503/504 until `uvicorn` is up again.
+- Sleep time cannot be configured on `cpu-basic`.
+- Logs are kept for the running session; copy anything you need to keep.
+
+---
+
+## 5. Post-deploy smoke test
 
 ```bash
 API=https://queryflow-api.onrender.com
@@ -322,7 +446,7 @@ Then in the browser:
 
 ---
 
-## 5. Free-tier behaviour
+## 6. Free-tier behaviour
 
 - **Render free web service** sleeps after ~15 minutes of inactivity. The first
   request after that waits out a cold start (tens of seconds) and can time out in the
@@ -349,7 +473,7 @@ Then in the browser:
 
 ---
 
-## 6. Keeping the public demo safe
+## 7. Keeping the public demo safe
 
 - **Sign-up is closed by design.** The API only exposes `POST /api/auth/login`; there
   is no registration route, so a visitor cannot create an account. Accounts exist only
@@ -379,7 +503,7 @@ Then in the browser:
 
 ---
 
-## 7. Rotating the Gemini key and capping spend
+## 8. Rotating the Gemini key and capping spend
 
 Rotation checklist:
 
@@ -406,7 +530,7 @@ Spend cap:
 
 ---
 
-## 8. What only you can do
+## 9. What only you can do
 
 - **Create the TiDB Cloud (or other MySQL 8) database, the Render and Vercel
   accounts/projects.**

@@ -5,6 +5,7 @@ signing keys in the source tree, so a misconfigured deployment fails at startup
 instead of running with credentials anyone can read on GitHub.
 """
 
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -16,6 +17,37 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = BACKEND_DIR.parent
 
 MIN_SECRET_LENGTH = 32
+CA_TEMP_FILENAME = "queryflow-db-ca.pem"
+
+
+def _normalize_pem(value: str) -> str:
+    """Turn DB_SSL_CA_PEM text into a normal PEM document.
+
+    A single-line dashboard field keeps the line breaks as the two characters
+    "\\n"; base64 never contains a backslash, so unescaping them is safe. Quotes
+    around the value (some dashboards keep them) are dropped.
+    """
+    pem = value.strip()
+    if len(pem) >= 2 and pem[0] == pem[-1] and pem[0] in {'"', "'"}:
+        pem = pem[1:-1].strip()
+    pem = pem.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\r\n", "\n")
+    return pem if pem.endswith("\n") else pem + "\n"
+
+
+def _write_ca_temp_file(pem: str) -> Path:
+    """Write the certificate to a private file, because PyMySQL needs a path."""
+    path = Path(tempfile.gettempdir()) / CA_TEMP_FILENAME
+    try:
+        current: str | None = path.read_text(encoding="utf-8")
+    except OSError:
+        current = None
+    if current != pem:
+        path.write_text(pem, encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:  # Windows has no POSIX modes
+            pass
+    return path
 
 
 class Settings(BaseSettings):
@@ -46,6 +78,11 @@ class Settings(BaseSettings):
     # the CA certificate the provider gives you; leave it empty for local MySQL.
     db_ssl_ca: str = ""
     db_ssl_verify_identity: bool = True
+    # Hosts without secret files (Hugging Face Spaces) store the CA certificate
+    # as a plain variable instead. This text is written to a private temp file at
+    # startup and that path is used as DB_SSL_CA. A single-line value with
+    # literal "\\n" escapes is accepted. An explicit DB_SSL_CA always wins.
+    db_ssl_ca_pem: str = ""
 
     # Used only by the admin scripts (create_user, revoke_sessions, purge, tests).
     db_admin_user: str = "root"
@@ -76,6 +113,20 @@ class Settings(BaseSettings):
     @property
     def is_test(self) -> bool:
         return self.app_env.lower() in {"test", "testing"}
+
+    @model_validator(mode="after")
+    def _use_db_ssl_ca_pem(self) -> "Settings":
+        """Materialise DB_SSL_CA_PEM into DB_SSL_CA unless a path was given."""
+        if self.db_ssl_ca.strip() or not self.db_ssl_ca_pem.strip():
+            return self
+        pem = _normalize_pem(self.db_ssl_ca_pem)
+        if "-----BEGIN CERTIFICATE-----" not in pem:
+            raise ValueError(
+                "DB_SSL_CA_PEM does not look like a PEM certificate; paste the whole"
+                " file, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----."
+            )
+        self.db_ssl_ca = str(_write_ca_temp_file(pem))
+        return self
 
     @model_validator(mode="after")
     def _require_secrets(self) -> "Settings":
@@ -119,7 +170,11 @@ class Settings(BaseSettings):
 
     @property
     def ssl_connect_args(self) -> dict:
-        """PyMySQL TLS settings; empty for a local MySQL without TLS."""
+        """PyMySQL TLS settings; empty for a local MySQL without TLS.
+
+        `db_ssl_ca` is either the path you configured or the temp file
+        `_use_db_ssl_ca_pem` created from DB_SSL_CA_PEM.
+        """
         ca = self.db_ssl_ca.strip()
         if not ca:
             return {}

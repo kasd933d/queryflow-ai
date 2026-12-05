@@ -43,6 +43,7 @@ param(
     [string]$GrantsSql  = "deploy-secrets/grants_cloud.rendered.sql",
     [string]$SchemaSql  = "db/schema.sql",
     [string]$DatabaseName = "",
+    [string]$FirstAdminEnv = "",
     [string]$MysqlExe   = "",
     [string]$PythonExe  = "backend/.venv/Scripts/python.exe"
 )
@@ -81,6 +82,9 @@ function Get-Value($Map, [string]$Key) {
 
 # ---------------------------------------------------------------- inputs
 $adminEnvPath = Resolve-RepoPath $AdminEnv
+if (-not $FirstAdminEnv) {
+    $FirstAdminEnv = Join-Path (Split-Path -Parent $adminEnvPath) "first-admin.env"
+}
 $renderEnvPath = Resolve-RepoPath $RenderEnv
 $grantsPath = Resolve-RepoPath $GrantsSql
 $schemaPath = Resolve-RepoPath $SchemaSql
@@ -329,10 +333,26 @@ addresses must be allowed), and the CA certificate at $caCertPath.
     $appSecret = Get-Value $appEnv "APP_SECRET_KEY"
     if (-not $appSecret) { Fail "app.env has no APP_SECRET_KEY (re-run the generator)" }
 
-    if (-not $adminUsername) {
-        $adminUsername = (Read-Host "First admin username").Trim()
+    # No hidden prompt: the first admin comes from QF_ADMIN_USERNAME /
+    # QF_ADMIN_PASSWORD (automated dry runs only) or from first-admin.env next
+    # to admin.env, which is filled in by hand and contains no other secret.
+    if (-not $adminUsername -and -not $adminPassword) {
+        $firstAdminPath = Resolve-RepoPath $FirstAdminEnv
+        if (-not (Test-Path -LiteralPath $firstAdminPath)) {
+            Fail ("missing first admin file: {0}`nCreate it with FIRST_ADMIN_USERNAME= and FIRST_ADMIN_PASSWORD= and fill both in." -f $firstAdminPath)
+        }
+        $firstAdmin = Read-EnvFile $firstAdminPath
+        $adminUsername = Get-Value $firstAdmin "FIRST_ADMIN_USERNAME"
+        $adminPassword = Get-Value $firstAdmin "FIRST_ADMIN_PASSWORD"
+        if (-not $adminUsername -or -not $adminPassword) {
+            Fail ("first admin file is not filled in: {0}`nSet FIRST_ADMIN_USERNAME and FIRST_ADMIN_PASSWORD, save the file, then re-run. This script never prompts for an admin account." -f $firstAdminPath)
+        }
+        Write-Host ("      using the first admin account from {0}" -f (Split-Path -Leaf $firstAdminPath))
     }
     if (-not $adminUsername) { Fail "an admin username is required" }
+    if (-not $adminPassword) {
+        Fail "an admin password is required (QF_ADMIN_PASSWORD or FIRST_ADMIN_PASSWORD in first-admin.env; create_user.py would otherwise prompt with no echo)"
+    }
 
     $passwords = @{
         APP_SECRET_KEY            = $appSecret
