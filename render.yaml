@@ -29,8 +29,10 @@ services:
       # Hosted MySQL (Aiven, TiDB Cloud, Railway ...).
       - key: DB_HOST
         sync: false
+      # Hosted MySQL usually does not listen on 3306 (Aiven often uses another
+      # port), so this is pasted per deployment rather than fixed here.
       - key: DB_PORT
-        value: "3306"
+        sync: false
       - key: DB_NAME
         value: queryflow
       - key: DB_READ_USER
