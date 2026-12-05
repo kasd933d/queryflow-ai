@@ -92,9 +92,13 @@ class Settings(BaseSettings):
     # Serverless hosts run many short-lived instances, each with its own pool,
     # against a database with a hard connection cap. Keep the pools small: the
     # worst case per instance is three engines x (size + overflow).
-    db_pool_size: int = 5
-    db_max_overflow: int = 5
+    db_pool_size: int = 1
+    db_max_overflow: int = 0
     db_pool_timeout: int = 15
+    # Seconds to wait for a TCP/TLS handshake with MySQL before giving up. The
+    # default keeps a frozen instance from hanging for the driver's 10 s twice
+    # on a dead link.
+    db_connect_timeout: int = 10
 
     # Used only by the admin scripts (create_user, revoke_sessions, purge, tests).
     db_admin_user: str = "root"

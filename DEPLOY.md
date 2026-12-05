@@ -246,7 +246,7 @@ paste, one `KEY=VALUE` per line.
 | `DB_WRITE_USER`, `DB_WRITE_PASSWORD` | see above | yes | Cloud MySQL. |
 | `DB_AUDIT_USER`, `DB_AUDIT_PASSWORD` | see above | yes | Cloud MySQL. |
 | `DB_SSL_CA_PEM` | `-----BEGIN CERTIFICATE-----\n…` | yes | The whole `ca.pem`, **one line with literal `\n`** (the form in the file). |
-| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT` | `2`, `2`, `15` | optional | Per-instance pool. Three engines × 4 = at most 12 MySQL connections per instance. |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_CONNECT_TIMEOUT` | `1`, `0`, `15`, `10` | optional | Per-instance pool. Three engines × (1 + 0) = at most 3 MySQL connections per instance, and a 10 s connect timeout instead of PyMySQL's 10 s retry loop. |
 | `GEMINI_API_KEY` | `AIza...` (real key) | yes | Google AI Studio → **API keys** → *Create API key*. |
 | `DEFAULT_PROVIDER` | `gemini` | yes | In the file. |
 | `DEFAULT_MODEL` | `gemini-3.5-flash-lite` | yes | In the file (`gemini-2.5-flash` is retired). |
@@ -415,12 +415,30 @@ What lives where, and what that costs:
 | **Persistent background threads / cron** | **None** | There is no scheduler, no queue and no daemon. Anything that must happen on a schedule (audit purge, session cleanup) is a script you run: `scripts/purge_audit_logs.py`. |
 
 **Connection budget.** Each instance builds three engines (reader, writer, audit)
-and `DB_POOL_SIZE=2` + `DB_MAX_OVERFLOW=2` caps it at 12 connections; connections
-are recycled at 280 s and `pool_pre_ping` replaces dead ones, and a request waits
-at most 15 s for a free slot. TiDB Starter allows 400 concurrent connections, so
-even a few dozen instances stay well inside the limit — but a traffic spike creates
-instances faster than TiDB creates capacity, so keep `LLM_DAILY_LIMIT_PER_USER`
-low on a public demo.
+and `DB_POOL_SIZE=1` + `DB_MAX_OVERFLOW=0` caps it at **3 connections** (one per
+account); connections are recycled at 280 s, `pool_pre_ping` replaces dead ones,
+and a request waits at most 15 s for a free slot. TiDB Starter allows 400
+concurrent connections (5 000 with a spending limit), so even a hundred warm
+instances stay inside it — but a traffic spike creates instances faster than TiDB
+creates capacity, so keep `LLM_DAILY_LIMIT_PER_USER` low on a public demo.
+
+Because `DB_MAX_OVERFLOW=0`, two requests that land on the *same* instance at the
+same moment share its one reader connection through a 15 s queue instead of
+opening a second one. That is the intended trade on a demo budget; raise
+`DB_POOL_SIZE` before raising traffic.
+
+**A dropped link is retried once.** A frozen instance wakes up with dead sockets
+in its pools. `pool_pre_ping` catches the dead one at checkout and
+`db._connect` disposes the pool and dials once more, so a single stale link does
+not become a `503`. Only the connection is retried — never the caller's statement,
+so an INSERT cannot run twice.
+
+**Read-only sessions are best-effort, not the boundary.** `qf_reader` holds only
+`SELECT` grants, which is what actually prevents a write. `sql_guard` also asks for
+`SET SESSION TRANSACTION READ ONLY` and ignores a refusal: TiDB implements
+`READ ONLY` as a no-op and answers `1235` unless `tidb_enable_noop_functions` is
+on. Before that was made non-fatal, every read question on TiDB returned
+`DB_UNAVAILABLE` — the guard statement, not the connection, was failing.
 
 **Cold start and timeouts.** A frozen instance warms up in roughly 1–3 s. A chat
 request is one model call (≈7–30 s) plus MySQL work, all inside the 300 s cap; the

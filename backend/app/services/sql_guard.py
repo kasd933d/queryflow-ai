@@ -318,6 +318,20 @@ def _mysql_error(exc: DBAPIError) -> tuple[int | None, str]:
     return code, message
 
 
+def _enforce_read_only(connection) -> None:
+    """Best-effort read-only session; the account itself is the boundary.
+
+    `qf_reader` only holds SELECT grants, so a guard bug still cannot write. TiDB
+    implements `SET TRANSACTION READ ONLY` as a no-op and rejects the statement
+    with error 1235 unless `tidb_enable_noop_functions` is on, which is why this
+    must never fail the query (it used to be reported as DB_UNAVAILABLE).
+    """
+    try:
+        connection.exec_driver_sql("SET SESSION TRANSACTION READ ONLY")
+    except DBAPIError as exc:
+        logger.debug("This server does not support a read-only session: %s", exc)
+
+
 def _apply_timeout(connection) -> None:
     """Apply a statement timeout (MySQL 8 or MariaDB wording), best effort."""
     timeout_ms = int(settings.query_timeout_ms)
@@ -339,7 +353,7 @@ def execute(guarded: GuardedQuery) -> ExecutedQuery:
     started = time.perf_counter()
     try:
         with read_connection() as connection:
-            connection.exec_driver_sql("SET SESSION TRANSACTION READ ONLY")
+            _enforce_read_only(connection)
             _apply_timeout(connection)
             if guarded.params:
                 result = connection.exec_driver_sql(guarded.sql, tuple(guarded.params))
