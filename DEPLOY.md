@@ -12,6 +12,56 @@ Environment Variables), never into the repository.
 
 ---
 
+## 0. Quick path
+
+Everything that does not need a cloud account is already prepared in this
+repository. `deploy-secrets/` is gitignored (prove it with
+`git check-ignore -v deploy-secrets/render-env.txt`), so nothing in it can be
+committed by accident. Never paste these values into an issue, a chat or a commit.
+
+| File | What you still fill in |
+| --- | --- |
+| `deploy-secrets/admin.env` | `DB_HOST`, `DB_PORT`, `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD`. Save the Aiven CA at `deploy-secrets/ca.pem`. |
+| `deploy-secrets/render-env.txt` | `DB_HOST`, `DB_PORT`, `CORS_ORIGINS`, `GEMINI_API_KEY`. Every other value is generated. |
+| `deploy-secrets/vercel-env.txt` | `VITE_API_URL` = your Render URL, no trailing slash. |
+| `deploy-secrets/grants_cloud.rendered.sql` | Nothing — already rendered with the generated DB passwords. |
+| `deploy-secrets/app.env` | Nothing — holds the generated `APP_SECRET_KEY`. |
+
+Order:
+
+1. **Aiven.** Create the MySQL service, copy the host and port, and save the CA
+   certificate as `deploy-secrets/ca.pem` (Overview → **CA Certificate**).
+2. **Fill `admin.env`** with that host, port, and the admin user and password.
+3. **Run the setup script:**
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/cloud_setup.ps1
+   ```
+
+   It tests the TLS connection, creates the `queryflow` database, imports
+   `db/schema.sql` and `deploy-secrets/grants_cloud.rendered.sql`, asks for your
+   admin username and password (password hidden), then verifies the tables, the
+   three accounts' privileges, and that no `test` account exists. Re-running is
+   safe and never prints a password.
+4. **Render.** New → **Blueprint** → this repository, add `ca.pem` as a Secret
+   File, paste every line of `deploy-secrets/render-env.txt` into **Environment**
+   (fill the blank ones first), then **Deploy**.
+5. **Vercel.** New Project → Root Directory `frontend` → set `VITE_API_URL` from
+   `deploy-secrets/vercel-env.txt` → **Deploy**.
+6. **Close CORS.** Put the final Vercel URL into `CORS_ORIGINS` on Render and
+   redeploy the backend (it is read at startup).
+7. **Smoke test:**
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke_test.ps1 -ApiBase https://<your-render-url>
+   ```
+
+   It checks `/api/health`, signs in (password hidden), confirms a provider is
+   configured, asks one read question, gets an insert preview **without
+   confirming it**, and confirms the rate limiter returns `429`.
+
+---
+
 ## 1. Readiness check (verified 2026-12-03)
 
 | Check | Result |

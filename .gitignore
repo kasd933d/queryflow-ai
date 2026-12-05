@@ -3,6 +3,10 @@
 .env.local
 .dev.vars
 
+# Deployment secrets generated locally by scripts/cloud_setup.ps1 — never commit.
+deploy-secrets/
+*.pem
+
 # Python
 __pycache__/
 *.py[cod]
