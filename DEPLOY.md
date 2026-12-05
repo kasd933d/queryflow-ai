@@ -1,15 +1,23 @@
 # Deploying QueryFlow AI publicly
 
-Three parts deploy independently, **no Docker anywhere**:
+Two Vercel projects, one database, **no Docker and no card**:
 
 1. **Database** — TiDB Cloud Starter (MySQL-compatible). This is the primary
    target; Aiven's free MySQL tier is retired on **21 December 2026**.
-2. **API** — FastAPI on Render (Python runtime, `render.yaml` blueprint).
-3. **SPA** — the Vite build on Vercel (root directory `frontend`).
+2. **API** — the FastAPI app as a Vercel **Python function**, its own project with
+   Root Directory `backend`.
+3. **SPA** — the Vite build, its own project with Root Directory `frontend`.
 
 Every value below is a **placeholder**. Nothing in this file is a usable credential;
-real values go into each host's dashboard (Render → Environment, Vercel → Settings →
-Environment Variables), never into the repository.
+real values go into TiDB Cloud and Vercel → Settings → Environment Variables, never
+into the repository.
+
+> **Render and Hugging Face Spaces are retired as deployment routes.** Render asks
+> for a card even on its free web service, and Hugging Face only allows creating a
+> Docker Space on `cpu-basic` with a paid PRO plan (HTTP 402 without it). The
+> `Dockerfile`, `.dockerignore`, `docs/HF_SPACE_README.md`, `render.yaml` and the
+> `deploy-secrets/hf-env.txt` they need are left in the tree as history; nothing
+> here uses them.
 
 ---
 
@@ -17,14 +25,15 @@ Environment Variables), never into the repository.
 
 Everything that does not need a cloud account is already prepared in this
 repository. `deploy-secrets/` is gitignored (prove it with
-`git check-ignore -v deploy-secrets/render-env.txt`), so nothing in it can be
+`git check-ignore -v deploy-secrets/vercel-backend-env.txt`), so nothing in it can be
 committed by accident. Never paste these values into an issue, a chat or a commit.
 
 | File | What you still fill in |
 | --- | --- |
 | `deploy-secrets/admin.env` | `DB_HOST`, `DB_PORT`, `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD` from TiDB Cloud (`gateway01.<region>.prod.aws.tidbcloud.com`, `4000`, `<prefix>.root`). Save the CA as `deploy-secrets/ca.pem`. |
-| `deploy-secrets/render-env.txt` | `DB_HOST`, `DB_PORT`, `CORS_ORIGINS`, `GEMINI_API_KEY`. Every other value is generated. |
-| `deploy-secrets/vercel-env.txt` | `VITE_API_URL` = your Render URL, no trailing slash. |
+| `deploy-secrets/render-env.txt` | `DB_HOST`, `DB_PORT`, `CORS_ORIGINS`, `GEMINI_API_KEY`. Every other value is generated. It is the **source** file now; the name is historical. |
+| `deploy-secrets/vercel-backend-env.txt` | Nothing — generated from `render-env.txt` + `ca.pem`. `CORS_ORIGINS` stays temporary until the frontend URL exists. |
+| `deploy-secrets/vercel-env.txt` | `VITE_API_URL` = the backend project URL, no trailing slash. |
 | `deploy-secrets/grants_cloud.rendered.sql` | Nothing — already rendered with the generated DB passwords. |
 | `deploy-secrets/app.env` | Nothing — holds the generated `APP_SECRET_KEY`. |
 
@@ -54,17 +63,16 @@ Order:
    clear message if either line is empty), and verifies the tables, the three
    accounts' privileges, and that no `test` account exists. Re-running is safe and
    never prints a password.
-4. **Render.** New → **Blueprint** → this repository, add `ca.pem` as a Secret
-   File, paste every line of `deploy-secrets/render-env.txt` into **Environment**
-   (fill the blank ones first), then **Deploy**.
-5. **Vercel.** New Project → Root Directory `frontend` → set `VITE_API_URL` from
-   `deploy-secrets/vercel-env.txt` → **Deploy**.
-6. **Close CORS.** Put the final Vercel URL into `CORS_ORIGINS` on Render and
-   redeploy the backend (it is read at startup).
+4. **Backend project** on Vercel (Root Directory `backend`), variables from
+   `deploy-secrets/vercel-backend-env.txt`, deploy, check `/api/health`.
+5. **Frontend project** on Vercel (Root Directory `frontend`) with
+   `VITE_API_URL` = the backend URL, deploy.
+6. **Close CORS.** Put the final frontend URL into `CORS_ORIGINS` on the backend
+   and redeploy it (the value is read at process start).
 7. **Smoke test:**
 
    ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke_test.ps1 -ApiBase https://<your-render-url>
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke_test.ps1 -ApiBase https://<backend-project>.vercel.app
    ```
 
    It checks `/api/health`, signs in (password hidden), confirms a provider is
@@ -73,16 +81,16 @@ Order:
 
 ---
 
-## 1. Readiness check (verified 2026-12-03)
+## 1. Readiness check (verified 2026-12-05)
 
 | Check | Result |
 | --- | --- |
-| Working tree on `main` | Clean, nothing uncommitted. |
+| Working tree on `main` | Clean before this change set. |
 | Tracked files that look like secrets | Only `.env.example` and `frontend/.env.example`; `.env` has never been committed (it is in `.gitignore`). |
 | Provider keys / DB passwords / demo login in tracked files or history | None. History was rewritten with `git filter-repo`; the only remaining literals are `CHANGE_ME_*` placeholders in `db/grants.sql`. |
-| CI on `main` | Green — run [47186734315](https://github.com/kasd933d/queryflow-ai/actions/runs/47186734315), commit `941b216`. |
 | Startup with a missing `APP_SECRET_KEY` / DB password | Fails immediately with `Missing required configuration: APP_SECRET_KEY, DB_READ_PASSWORD, ...` and no secret value in the traceback. |
 | Startup with a too-short `APP_SECRET_KEY` | Fails with `APP_SECRET_KEY must be at least 32 characters`. |
+| Local uvicorn | Unchanged: `cd backend && uvicorn app.main:app --reload` still serves `/api` on `:8000`. |
 
 CLI status on the machine that prepared this:
 
@@ -90,14 +98,37 @@ CLI status on the machine that prepared this:
 | --- | --- | --- |
 | `gh` | Installed (2.74.2), signed in as `kasd933d` | `winget install GitHub.cli` then `gh auth login` |
 | `vercel` | Installed (66.6.0), signed in (team `Abd`, Hobby) | `npm i -g vercel` then `vercel login` |
-| `render` | **Not installed** | `winget install render.cli` (or `brew install render`), then `render login` |
-
-The Render CLI is only needed if you want to drive Render from a terminal. The
-blueprint works without it: Render dashboard → **New → Blueprint** → pick this repo.
 
 ---
 
-## 2. Environment variables
+## 2. Vercel limits that matter here
+
+Read from the official docs on **2026-12-05**. Anything outside this table could
+change; re-check before blaming the code.
+
+| Limit | Hobby value | What it means for QueryFlow |
+| --- | --- | --- |
+| Function max duration | **300 s default and maximum** on Hobby (Pro/Enterprise can go to 800 s / 1800 s beta). | A `POST /api/chat` costs one Gemini call (≈7–30 s) plus up to 30 s of MySQL timeouts; `maxDuration: 300` in `backend/vercel.json` is the ceiling Hobby allows and is ~10× the slowest realistic request. Nothing needs to be split or backgrounded. |
+| How a FastAPI app is detected | Framework preset from `requirements.txt`; the function entry is a supported filename — `app.py`, `index.py`, `server.py`, `main.py`, `wsgi.py`, `asgi.py` — at the project root **or inside `src/` or `app/`**. The file must expose `app`. | Root Directory `backend` + `app/main.py` exporting `app` fits the documented rule (`entrypoint: app.main:app`), and `backend/vercel.json` keys `functions` on exactly `app/main.py`. No wrapper module and no `api/` rewrite is needed; every path (`/api/...`, `/docs`) goes to the one function. |
+| Config file layout | The CLI (66+) treats a deployed directory as **one service**, and build/runtime keys (`framework`, `functions`, `buildCommand`, `outputDirectory`, …) are only valid **inside** that service — at the top level they fail with "cannot be used with `services` because the owning service is ambiguous". | `backend/vercel.json` therefore declares a single `web` service (`root: "./"`, `framework: fastapi`, `entrypoint: app.main:app`, `functions` with `maxDuration: 300`) plus a catch-all rewrite to it, because a service is internal until a rewrite routes to it. `regions` stays top-level. `frontend/vercel.json` is unchanged and fine: it has no service-scoped build keys, and Vite is detected from `package.json`. |
+| Bundle size (uncompressed) | **500 MB** for Python (250 MB for other runtimes). | `fastapi`, `sqlalchemy`, `pymysql`, `cryptography`, `sqlglot`, `google-genai`, `openai`, `groq` together are tens of MB, far below the cap. `backend/.vercelignore` keeps `.venv/`, `tests/` and `__pycache__` out of the upload. |
+| Regions | Hobby picks **one** region from the full list (default `iad1`); multiple regions are Pro+. | `sin1` (ap-southeast-1, Singapore) is available and is set in `backend/vercel.json`, matching the TiDB gateway in `ap-southeast-1` so each query stays in-region. |
+| Memory | 2 GB per function on Hobby. | The app is I/O-bound; no model is loaded in-process. |
+| Concurrency / scaling | Auto-scales; Fluid compute shares one instance between concurrent requests. | Instances are created and frozen without notice, which is why nothing correctness-critical lives in memory (see §6). |
+| Request body | Vercel allows large bodies; the app caps its own at 64 KB. | Unchanged. |
+| Streaming / WebSockets | Available, but unused here. | `/api/chat` returns one JSON document. |
+
+Two consequences worth stating plainly:
+
+- **Cold start.** A frozen instance pays a Python import warm-up (roughly 1–3 s)
+  before the first byte. The frontend should expect one slow first request; the
+  app itself needs no change.
+- **Nothing is "always running".** There is no scheduler, no worker and no
+  keep-alive in this design, so nothing depends on a process surviving.
+
+---
+
+## 3. Environment variables
 
 ### Generated by you (not by a provider)
 
@@ -125,9 +156,9 @@ retired on **21 December 2026**, so start on TiDB.
 | `DB_WRITE_PASSWORD` | generated | Already in `deploy-secrets/render-env.txt`. |
 | `DB_AUDIT_USER` | `<prefix>.qf_audit` | Automatic, see below. |
 | `DB_AUDIT_PASSWORD` | generated | Already in `deploy-secrets/render-env.txt`. |
-| `DB_SSL_CA` | `/etc/secrets/ca.pem` | PEM from **Connect → CA cert → Download**; on Render it is a Secret File (below). |
+| `DB_SSL_CA_PEM` | the whole `ca.pem` text | PEM from **Connect → CA cert → Download**. On Vercel it travels as text (below). |
 | `DB_SSL_VERIFY_IDENTITY` | `true` | Keep it: PyMySQL then checks the CA *and* that the certificate matches `DB_HOST`. |
-| `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD` | `<prefix>.root` + its password | **local only**, in `deploy-secrets/admin.env`. Never on Render: the API never uses them. |
+| `DB_ADMIN_USER`, `DB_ADMIN_PASSWORD` | `<prefix>.root` + its password | **local only**, in `deploy-secrets/admin.env`. Never on Vercel: the API never uses them. |
 
 **The user prefix.** TiDB Cloud Starter is multi-tenant: every user name must
 carry the instance prefix, the part of the admin user before the dot
@@ -138,7 +169,7 @@ never double-prefixes), and `cloud_setup.ps1` creates the accounts under
 exactly those names. A plain MySQL with no dot in the admin name is left
 unprefixed — nothing to do.
 
-**TLS is mandatory.** With `DB_SSL_CA` empty, PyMySQL connects in plaintext and
+**TLS is mandatory.** With no CA configured, PyMySQL connects in plaintext and
 TiDB refuses the connection. The `mysql` client needs
 `--ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem` (MariaDB clients:
 `--ssl-ca=… --ssl-verify-server-cert`); `cloud_setup.ps1` picks the right pair
@@ -148,14 +179,14 @@ for the client it finds.
 
 - `ENGINE=InnoDB` is parsed and ignored — TiDB always stores rows in TiKV.
 - `CHECK (…)` constraints are **not enforced** while TiDB's
-`tidb_enable_check_constraint` is off, which is the default and which this setup
-never changes. The API's insert guard validates values server-side; the checks
-only matter for hand-written SQL.
+  `tidb_enable_check_constraint` is off, which is the default and which this setup
+  never changes. The API's insert guard validates values server-side; the checks
+  only matter for hand-written SQL.
 - `FOREIGN KEY` is enforced from TiDB 6.6 (GA in 8.5) and adds a little write
-cost. On an older instance the keys exist but do nothing — `SHOW CREATE TABLE
-orders` marks an ineffective key `/* FOREIGN KEY INVALID */`.
+  cost. On an older instance the keys exist but do nothing — `SHOW CREATE TABLE
+  orders` marks an ineffective key `/* FOREIGN KEY INVALID */`.
 - `utf8mb4_unicode_ci` is supported; TiDB's own default is `utf8mb4_bin`, which is
-why the schema sets the collation explicitly at every level.
+  why the schema sets the collation explicitly at every level.
 - No triggers, events or stored procedures are used, and Starter would not run
   them reliably.
 - **Idle connections die after ~340 s**, and the docs recommend a maximum
@@ -163,9 +194,12 @@ why the schema sets the collation explicitly at every level.
   connections every 280 s for that reason. Starter allows 400 concurrent
   connections (5 000 with a spending limit).
 - **Access list.** Add your own IP under **Data Access → IP Access List** before
-  the first setup run, and add Render's outbound addresses (service → *Connect* →
-  **Outbound**) before deploying. Free-plan outbound addresses can change, so
-  re-check after a redeploy.
+  the first setup run, and allow Vercel's egress before deploying — Vercel
+  functions **do not publish fixed outbound addresses** on Hobby, so a public
+  deployment needs `0.0.0.0/0` in that list (or a Secure Compute/Static IPs setup,
+  which is a paid feature). Accept that exposure consciously: the three app
+  accounts are least-privilege and TLS-verified, and `qf_audit`/`qf_writer` cannot
+  touch `app_users`.
 
 **Importing the schema and the accounts.** A hosted database has no shell where
 you can run `mysql < file`, so run these from your machine — or let
@@ -177,8 +211,7 @@ the first admin):
 mysql -h gateway01.<region>.prod.aws.tidbcloud.com -P 4000 -u '<prefix>.root' -p \
   --ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem < db/schema.sql
 # Accounts. Use the cloud variant: db/grants.sql creates '@localhost'
-# accounts, which a client connecting from Render can never match. Every
-# account name needs the prefix on TiDB (cloud_setup.ps1 does it for you).
+# accounts, which a client connecting from a data centre can never match.
 mysql -h <host> -P 4000 -u '<prefix>.root' -p \
   --ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem < db/grants_cloud.sql
 # Optional demo rows (sample data only — never in a database with real data).
@@ -196,31 +229,26 @@ rewrites both files on the fly, so a different name works — but change it in
 one place only: a `DB_NAME` that disagrees with the grants points the API at a
 database whose tables nobody can read.
 
-### Other MySQL 8 hosts (Railway, paid Aiven)
+### Vercel backend project (`queryflow-api`)
 
-Any MySQL 8 works unchanged: set `DB_HOST`/`DB_PORT` (Railway `3306`, Aiven
-often a non-3306 port), leave the account names unprefixed, and point
-`DB_SSL_CA` at that provider's CA. Aiven's **free** MySQL tier retires on
-21 December 2026, so it is no longer the starting point.
-
-### Render backend
-
-Set these in the Render dashboard, **Environment** tab of the `queryflow-api`
-service (`render.yaml` already declares them; `sync: false` means you paste them).
+Set these in **Vercel → the project → Settings → Environment Variables →
+Production**. `deploy-secrets/vercel-backend-env.txt` has every value ready to
+paste, one `KEY=VALUE` per line.
 
 | Variable | Example placeholder | Required | Where to find it |
 | --- | --- | --- | --- |
-| `APP_ENV` | `production` | yes | Set by the blueprint. |
-| `APP_SECRET_KEY` | `<64 hex chars>` | yes | `openssl rand -hex 32`. The blueprint's `generateValue: true` already creates one; set it by hand only if you build the service manually. |
-| `CORS_ORIGINS` | `https://queryflow-ai.vercel.app` | yes | Your Vercel production URL — exact origin, scheme included, no trailing slash. |
+| `APP_ENV` | `production` | yes | In the file. Production means INFO logging and no verbose error text. |
+| `APP_SECRET_KEY` | `<64 hex chars>` | yes | `openssl rand -hex 32` (already generated in `app.env`). |
+| `CORS_ORIGINS` | `https://queryflow-ai.vercel.app` | yes | The frontend project's production origin — exact, scheme included, no trailing slash. Temporary until step 6. |
 | `DB_HOST`, `DB_PORT`, `DB_NAME` | see table above | yes | Cloud MySQL. |
 | `DB_READ_USER`, `DB_READ_PASSWORD` | see above | yes | Cloud MySQL. |
 | `DB_WRITE_USER`, `DB_WRITE_PASSWORD` | see above | yes | Cloud MySQL. |
 | `DB_AUDIT_USER`, `DB_AUDIT_PASSWORD` | see above | yes | Cloud MySQL. |
-| `DB_SSL_CA` | `/etc/secrets/ca.pem` | yes | Render Secret File (below); the PEM comes from TiDB Cloud **Connect → CA cert**. |
+| `DB_SSL_CA_PEM` | `-----BEGIN CERTIFICATE-----\n…` | yes | The whole `ca.pem`, **one line with literal `\n`** (the form in the file). |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT` | `2`, `2`, `15` | optional | Per-instance pool. Three engines × 4 = at most 12 MySQL connections per instance. |
 | `GEMINI_API_KEY` | `AIza...` (real key) | yes | Google AI Studio → **API keys** → *Create API key*. |
-| `DEFAULT_PROVIDER` | `gemini` | yes | Blueprint value. |
-| `DEFAULT_MODEL` | `gemini-3.5-flash-lite` | yes | Blueprint value (`gemini-2.5-flash` is retired). |
+| `DEFAULT_PROVIDER` | `gemini` | yes | In the file. |
+| `DEFAULT_MODEL` | `gemini-3.5-flash-lite` | yes | In the file (`gemini-2.5-flash` is retired). |
 | `GEMINI_MODELS` | `gemini-3.5-flash-lite,gemini-3.5-flash` | optional | Comma-separated catalog; first entry is the default. |
 | `RATE_LIMIT_PER_MINUTE` | `30` | optional | Per-user requests per minute on `/api/chat` and `/api/execute-insert` (`0` disables). |
 | `RATE_LIMIT_PER_IP_PER_MINUTE` | `20` | optional | Per-IP ceiling on `/api/chat`; raise it when many users share one IP. |
@@ -229,20 +257,28 @@ service (`render.yaml` already declares them; `sync: false` means you paste them
 | `SESSION_TTL_MINUTES` | `720` | optional | Sign-in lifetime. |
 | `OPENAI_API_KEY`, `GROQ_API_KEY` | empty | optional | Only if you enable those providers; empty hides them in the UI. |
 
-**Providing the CA on Render.** PyMySQL needs a file path, not PEM text:
+**Providing the CA on Vercel.** Vercel has **no secret files** and its filesystem
+is read-only except `/tmp`, so PyMySQL cannot be handed a path:
 
-1. Render dashboard → `queryflow-api` → **Environment** → **Secret Files** → *Add Secret File*.
-2. Filename `ca.pem`, contents = the provider's CA certificate (the whole PEM, from
-   `-----BEGIN CERTIFICATE-----` to `-----END CERTIFICATE-----`).
-3. Render mounts it read-only at `/etc/secrets/ca.pem`, which is exactly the value
-   `render.yaml` gives `DB_SSL_CA`.
+1. Put the certificate text in `DB_SSL_CA_PEM` — either the whole multi-line PEM
+   or one line with literal `\n` escapes (`vercel-backend-env.txt` uses that form,
+   because it keeps one variable per line in the file).
+2. At startup `backend/app/config.py` normalises it, writes it to
+   `/tmp/queryflow-db-ca.pem` (mode `0600`, rewritten only when the content
+   changes) and sets `DB_SSL_CA` to that path.
+3. `DB_SSL_CA`, if you ever set it explicitly, still wins. Leaving both empty means
+   no TLS, which TiDB refuses.
 
-### Vercel frontend
+An invalid PEM is a startup error, not a runtime surprise: the process raises
+`DB_SSL_CA_PEM does not look like a PEM certificate` and the deployment fails
+visibly instead of answering 503 forever.
+
+### Vercel frontend project (`queryflow-frontend`)
 
 | Variable | Example placeholder | Required | Where to find it |
 | --- | --- | --- | --- |
-| `VITE_API_URL` | `https://queryflow-api.onrender.com` | yes | The Render service URL (**no** trailing slash). |
-| Root Directory | `frontend` | yes | Vercel project → **Settings → General → Root Directory**. |
+| `VITE_API_URL` | `https://queryflow-api.vercel.app` | yes | The backend project URL (**no** trailing slash). |
+| Root Directory | `frontend` | yes | Project → **Settings → General → Root Directory**. |
 | Build Command | `npm run build` | yes | Also in `frontend/vercel.json`. |
 | Output Directory | `dist` | yes | Also in `frontend/vercel.json`. |
 
@@ -252,15 +288,15 @@ deep link serves `index.html`.
 
 ---
 
-## 3. Step-by-step checklist
+## 4. Step-by-step checklist
 
 Do these in order — each step needs the previous one's output.
 
 1. **Cloud database.** Create a **TiDB Cloud Starter** instance (MySQL-compatible),
    copy the host, port `4000`, admin user `<prefix>.root` and the CA certificate.
-2. **Schema and accounts.** Run the three `mysql` commands from §2, using
-   `db/grants_cloud.sql` (never `db/grants.sql`, whose `@'localhost'` accounts cannot
-   authenticate a Render client). Save the three passwords in your password manager.
+2. **Schema and accounts.** Run `scripts/cloud_setup.ps1` (or the three `mysql`
+   commands from §3, using `db/grants_cloud.sql`, never `db/grants.sql`). Save the
+   three passwords in your password manager.
 3. **First admin user.** No account exists after a fresh import and no app account may
    write `app_users`, so run this **once, from your machine, against the cloud DB**:
 
@@ -277,143 +313,107 @@ Do these in order — each step needs the previous one's output.
    Resetting a password also bumps `session_epoch`, which signs that user out
    everywhere. `scripts/revoke_sessions.py --username <name>` signs out without
    changing the password.
-4. **Render backend.** Dashboard → **New → Blueprint** → this repository →
-   `render.yaml`. Paste every `sync: false` value (§2), add the `ca.pem` Secret File,
-   then **Deploy**. Wait for `/api/health` to answer.
-5. **Vercel frontend.** **Add New → Project** → this repository → Root Directory
-   `frontend` → set `VITE_API_URL` to the Render URL → **Deploy**.
-6. **Close the CORS loop.** Copy the final Vercel URL into Render's `CORS_ORIGINS`
-   (exact origin, no trailing slash) and **redeploy the backend** — CORS is read at
-   startup, so without this the browser blocks every request.
+4. **Backend project.**
+
+   ```bash
+   vercel link --yes --project queryflow-api     # run inside backend/
+   vercel deploy --prod
+   ```
+
+   Give it the variables from `deploy-secrets/vercel-backend-env.txt` (§5 shows the
+   loop that pushes them without echoing a value), then deploy again so they are
+   picked up. Wait for `GET /api/health` to answer `{"status":"ok", ...}`.
+5. **Frontend project.**
+
+   ```bash
+   vercel link --yes --project queryflow-frontend   # run inside frontend/
+   vercel deploy --prod
+   ```
+
+   Set `VITE_API_URL` to the backend URL **before** that deploy, because it is
+   compiled into the bundle.
+6. **Close the CORS loop.** Copy the final frontend URL into the backend's
+   `CORS_ORIGINS` (exact origin, no trailing slash) and redeploy the backend.
+7. **Smoke test** with `scripts/smoke_test.ps1` (§7).
 
 ---
 
-## 4. Hugging Face Spaces backend (Docker, free tier)
+## 5. Driving the backend project from the CLI
 
-Render asks for a card even on its free plan. A Hugging Face **Space** with the
-**Docker** SDK is the alternative implemented in this repository: Hugging Face builds
-the root `Dockerfile` on its own machines (no Docker on yours), installs
-`backend/requirements.txt`, copies `backend/` and runs
-`uvicorn app.main:app --host 0.0.0.0 --port 7860`.
+Root Directory `backend`, entrypoint `app.main:app`, region `sin1` and
+`maxDuration: 300` are all in `backend/vercel.json` (inside its single `web`
+service, see §2), so a plain `vercel deploy` picks them up. The CLI uploads from
+the directory you run it in, which is why the project is deployed from inside
+`backend/` — the same place Root Directory points for a Git-connected project.
 
-> **Check the plan first.** Hugging Face currently only allows creating a Docker
-> Space on the free `cpu-basic` hardware with a paid plan (PRO for a personal
-> account; without it creation fails with HTTP 402). `cpu-basic` itself costs
-> nothing per hour once the Space exists. If you are not on PRO, this host will also
-> ask for a card, so read §6 before starting.
+`vercel link` writes `backend/.vercel/project.json` (project id), `backend/.env.local`
+(a local OIDC token) and a two-line `backend/.gitignore`; all of it is ignored by
+Git, and none of it is uploaded to the deployment.
 
-### 4.1 Create the Space
-
-1. <https://huggingface.co/new-space>.
-2. **Space name** `queryflow-api`; **SDK: Docker**; **Docker template: Blank**;
-   **Hardware: CPU basic (free)**; **Visibility: Public** (free Spaces must be
-   public; the API still requires sign-in, and rate limits apply).
-3. It stays in *Building* or *Runtime error* until code is pushed — expected.
-
-### 4.2 Create the token by hand
-
-You need one token; no other credential is required.
-
-1. <https://huggingface.co/settings/tokens> → **Create new token**.
-2. Name it e.g. `queryflow-space`, permissions **Write** (a fine-grained token
-   needs *Write access to contents of repositories you own*, scoped to this Space).
-3. Copy it immediately — it is shown once. This token is the **password** for the
-   `git push` in 4.3; your username is your Hugging Face user name.
-
-Do not paste the token into this repository, `deploy-secrets/` or a chat.
-
-### 4.3 Push this repository to the Space
-
-The Space is its own git repository on `huggingface.co`, not a mirror of GitHub.
-`git archive` ships only **committed** files, so the gitignored `deploy-secrets/` and
-`*.pem` files cannot travel with it:
+Pushing the variables without printing them (bash; `--force` overwrites):
 
 ```bash
-# from the project root, with the Space checked out next to it
-cd "/e/QueryFlow AI"
-git clone https://huggingface.co/spaces/<owner>/queryflow-api ../hf-space \
-  || (cd ../hf-space && git pull)
-git archive --format=tar HEAD | tar -x -C ../hf-space
-cd ../hf-space
-cp docs/HF_SPACE_README.md README.md    # the Space's front matter: sdk + app_port
-git add -A
-git status --short                     # deploy-secrets/ and *.pem must NOT appear
-git commit -m "Deploy QueryFlow AI API"
-git push                               # username = HF user, password = the token
+cd backend
+while IFS='=' read -r name value; do
+  case "$name" in ''|\#*) continue ;; esac
+  printf '%s' "$value" | vercel env add "$name" production --force >/dev/null
+  echo "set $name"
+done < ../deploy-secrets/vercel-backend-env.txt
 ```
 
-The push triggers a build; *Logs* shows `pip install` and then `Uvicorn running on
-http://0.0.0.0:7860`. Every later `git push` rebuilds the image, and
-**Settings → Factory reboot** forces one without a code change.
+Only the **names** are echoed; values travel through stdin and never appear in the
+terminal, a shell history file or a process list. `vercel env ls` lists the names
+again. For a local run against the deployed settings, `vercel env pull .env.local`
+inside `backend/` fetches them (that file is gitignored).
 
-### 4.4 Add the variables
+Logs while something misbehaves:
 
-**Settings → Variables and secrets**. `deploy-secrets/hf-env.txt` (gitignored, like
-`render-env.txt`) lists every value ready to copy. Spaces has no *Secret Files*, so
-the CA certificate becomes the text variable `DB_SSL_CA_PEM`; the app writes it to a
-temp file at startup and uses that path instead of `DB_SSL_CA`.
+```bash
+vercel logs <deployment-url>            # streaming
+vercel inspect <deployment-url>         # build output, function size, region
+```
 
-| Name | Kind | Value |
+A startup failure (`Missing required configuration`, `DB_SSL_CA_PEM does not look
+like a PEM certificate`) appears in the build logs of the deployment itself,
+because the module is imported when the function is first bundled.
+
+---
+
+## 6. Serverless behaviour, honestly
+
+What lives where, and what that costs:
+
+| Concern | Where it is stored | Consequence |
 | --- | --- | --- |
-| `APP_ENV` | variable | `production` (also set in the `Dockerfile`). |
-| `APP_SECRET_KEY` | **secret** | The generated key from `app.env`. |
-| `CORS_ORIGINS` | variable | Your frontend origin, e.g. `https://queryflow-ai.vercel.app` — exact, no trailing slash. |
-| `DB_HOST`, `DB_PORT`, `DB_NAME` | variables | TiDB values (`gateway01.<region>.prod.aws.tidbcloud.com`, `4000`, `queryflow`). |
-| `DB_READ_USER`, `DB_WRITE_USER`, `DB_AUDIT_USER` | variables | `<prefix>.qf_reader`, `<prefix>.qf_writer`, `<prefix>.qf_audit`. |
-| `DB_READ_PASSWORD`, `DB_WRITE_PASSWORD`, `DB_AUDIT_PASSWORD` | **secrets** | As generated by `cloud_setup.ps1`. |
-| `DB_SSL_CA_PEM` | variable | The whole `ca.pem` text, either multi-line or one line with `\n` escapes (what `hf-env.txt` contains). |
-| `DB_SSL_VERIFY_IDENTITY` | variable | `true`. |
-| `GEMINI_API_KEY` | **secret** | Google AI Studio key. |
-| `DEFAULT_PROVIDER`, `DEFAULT_MODEL`, `GEMINI_MODELS` | variables | `gemini`, `gemini-3.5-flash-lite`, the comma-separated catalogue. |
-| `OPENAI_API_KEY`, `GROQ_API_KEY` | **secrets** | Optional; leave unset to hide those providers. |
-| `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_IP_PER_MINUTE`, `LLM_DAILY_LIMIT_PER_USER`, `MAX_ROWS`, `SESSION_TTL_MINUTES`, `AUDIT_RETENTION_DAYS` | variables | `30`, `20`, `100`, `500`, `720`, `90` — the same ceilings `render.yaml` sets. |
+| Idempotency of a confirmed insert | MySQL table `insert_idempotency` (1-hour TTL) | An exact replay returns the stored response even if it lands on a different instance. Safe. |
+| Daily LLM cap | MySQL table `llm_daily_usage` | One row per user per UTC day, shared by every instance. Safe. |
+| Sessions and insert previews | HMAC-signed tokens, no server state | Any instance can verify them. Safe. |
+| Audit rows | MySQL `ai_audit_logs` | Written before the response is returned. Safe. |
+| **Per-minute rate limits** | **In-process memory** (slowapi) | **Not shared between instances.** Vercel may run several at once, so the effective ceiling is roughly `RATE_LIMIT_PER_MINUTE × running instances`, and a fresh instance starts at zero. The daily cap and the Gemini spend cap are the real cost ceilings; treat the per-minute limit as burst smoothing. |
+| Schema cache | In-process, TTL-based, rebuilt on demand | A new instance re-reads `INFORMATION_SCHEMA` once. Only latency. |
+| `/tmp/queryflow-db-ca.pem` | Recreated from `DB_SSL_CA_PEM` on every cold start | Nothing to persist; the file is derived, never authoritative. |
+| **Persistent background threads / cron** | **None** | There is no scheduler, no queue and no daemon. Anything that must happen on a schedule (audit purge, session cleanup) is a script you run: `scripts/purge_audit_logs.py`. |
 
-A Space variable is a single-line field, so `DB_SSL_CA_PEM` in `hf-env.txt` is stored
-with literal `\n` between the certificate lines; the backend converts those back to
-real newlines at startup. If your field accepts multiple lines, the plain PEM works
-too. `DB_SSL_CA` (a path) still wins if you ever mount a secret file.
+**Connection budget.** Each instance builds three engines (reader, writer, audit)
+and `DB_POOL_SIZE=2` + `DB_MAX_OVERFLOW=2` caps it at 12 connections; connections
+are recycled at 280 s and `pool_pre_ping` replaces dead ones, and a request waits
+at most 15 s for a free slot. TiDB Starter allows 400 concurrent connections, so
+even a few dozen instances stay well inside the limit — but a traffic spike creates
+instances faster than TiDB creates capacity, so keep `LLM_DAILY_LIMIT_PER_USER`
+low on a public demo.
 
-Saving a variable restarts the Space; it is ready again when the header shows
-**Running**.
-
-### 4.5 Point the frontend at it
-
-The API is at `https://<owner>-<space>.hf.space` (note the hyphen between owner and
-Space name; the Space page's *Embed this Space* dialog shows the exact URL).
-
-1. Put that URL into `VITE_API_URL` on Vercel (no trailing slash) and redeploy — the
-   value is baked in at build time.
-2. Put the Vercel origin into `CORS_ORIGINS` here and let the Space restart.
-
-### 4.6 Health check
-
-```bash
-curl -s https://<owner>-<space>.hf.space/api/health
-# {"status":"ok","database":{"connected":true,"name":"queryflow",...,"audit_connected":true},...}
-```
-
-`connected: true` proves the Space reaches TiDB over TLS with `DB_SSL_CA_PEM`; if it
-is `false`, read *Logs* for the PyMySQL error (the usual causes are a wrong CA text
-or a Render/Hugging Face egress address missing from TiDB's **IP Access List** — add
-`0.0.0.0/0` only if you accept that exposure). `/docs` on the same host is the
-OpenAPI UI.
-
-### 4.7 Free-tier behaviour
-
-- `cpu-basic`: 2 vCPU, 16 GB RAM, 50 GB **ephemeral** disk — wiped on restart. All
-  state lives in MySQL, so nothing is lost.
-- The Space pauses after **48 hours without requests**. The next visit wakes it
-  (tens of seconds); the API returns 503/504 until `uvicorn` is up again.
-- Sleep time cannot be configured on `cpu-basic`.
-- Logs are kept for the running session; copy anything you need to keep.
+**Cold start and timeouts.** A frozen instance warms up in roughly 1–3 s. A chat
+request is one model call (≈7–30 s) plus MySQL work, all inside the 300 s cap; the
+slowest realistic case is a self-correction retry, which is still ~60 s. The
+frontend should show its own loading state, not rely on the network.
 
 ---
 
-## 5. Post-deploy smoke test
+## 7. Post-deploy smoke test
 
 ```bash
-API=https://queryflow-api.onrender.com
-SPA=https://queryflow-ai.vercel.app
+API=https://queryflow-api.vercel.app
+SPA=https://queryflow-frontend.vercel.app
 
 # 1. Health: status ok, database.connected true. Public, no token needed.
 curl -s $API/api/health
@@ -442,38 +442,42 @@ Then in the browser:
    confirm `429 RATE_LIMITED`; more than `LLM_DAILY_LIMIT_PER_USER` in a day and
    confirm `429 DAILY_LIMIT_REACHED`.
 7. **From a browser tab**, not curl: load the SPA, sign in, ask one question. A CORS
-   error here means `CORS_ORIGINS` does not list the exact Vercel origin.
+   error here means `CORS_ORIGINS` does not list the exact frontend origin.
+
+`scripts/smoke_test.ps1 -ApiBase $API` automates 1, 3, 4, 5-without-confirming and
+the `429`, prompting for the password with no echo.
 
 ---
 
-## 6. Free-tier behaviour
+## 8. Free-tier behaviour
 
-- **Render free web service** sleeps after ~15 minutes of inactivity. The first
-  request after that waits out a cold start (tens of seconds) and can time out in the
-  browser — retry once. The first `/api/health` after a sleep may also be slow
-  because it opens a fresh database connection.
-- **The per-minute limiter is in-process memory.** Run exactly one instance (the
-  default); with two, each has its own counters and the effective limit doubles. The
-  daily cap is a MySQL row, so it stays exact across restarts and instances.
+- **Vercel Hobby is free without a card** for this workload: functions are billed
+  per invocation and active CPU, and the Hobby allowance covers a demo. A frozen
+  instance costs nothing; the first request after a quiet period pays the cold
+  start (1–3 s). Check **Usage** in the dashboard rather than assuming.
 - **TiDB Cloud Starter quota.** 5 GiB of row storage and 50 M request units a
   month. When either is used up the instance **refuses new connections** until
   the quota resets or you raise the spending limit; `/api/health` then reports
   `database.connected: false`. Watch **Usage** on the instance overview.
 - **TiDB idle and connection limits.** The public endpoint drops connections that
-  sit idle for ~340 s (Render's free instance sleeps after ~15 min), and Starter
-  allows 400 concurrent connections. `backend/app/db.py` recycles pooled
-  connections every 280 s and `pool_pre_ping` replaces dead ones, so the first
-  request after a sleep costs one reconnect rather than an error.
+  sit idle for ~340 s, and Starter allows 400 concurrent connections.
+  `backend/app/db.py` recycles pooled connections every 280 s and `pool_pre_ping`
+  replaces dead ones, so the first request after a freeze costs one reconnect
+  rather than an error.
+- **IP access list.** Hobby functions have no fixed outbound address, so TiDB needs
+  `0.0.0.0/0` (see §3). Tighter rules need paid Vercel features; the app accounts
+  are least-privilege either way.
 - **Free databases may pause, throttle or be deleted** after inactivity. Treat
   any free tier as a demo, not a system of record.
-- **Region.** Pick a TiDB region near the Render region (both usually `aws`),
-  or every query pays cross-continent latency and more request units.
+- **Region.** `sin1` (Singapore) is set for the function; keep the TiDB instance in
+  `ap-southeast-1`, or every query pays cross-continent latency and more request
+  units.
 - **Provider CA certificates expire.** When TLS starts failing with a certificate
-  error, download the CA again and replace the `ca.pem` Secret File.
+  error, download the CA again, replace `DB_SSL_CA_PEM` and redeploy.
 
 ---
 
-## 7. Keeping the public demo safe
+## 9. Keeping the public demo safe
 
 - **Sign-up is closed by design.** The API only exposes `POST /api/auth/login`; there
   is no registration route, so a visitor cannot create an account. Accounts exist only
@@ -503,13 +507,14 @@ Then in the browser:
 
 ---
 
-## 8. Rotating the Gemini key and capping spend
+## 10. Rotating the Gemini key and capping spend
 
 Rotation checklist:
 
 1. Google AI Studio → **API keys** → *Create API key* (same project) → copy the new key.
-2. Render dashboard → `queryflow-api` → **Environment** → edit `GEMINI_API_KEY` →
-   save (this redeploys).
+2. Vercel → `queryflow-api` → **Settings → Environment Variables** → edit
+   `GEMINI_API_KEY` → save, then **Redeploy** (variable changes need a new deployment
+   to reach a running function).
 3. Check `GET /api/models` shows `configured: true` and ask one question.
 4. Delete the old key in AI Studio once the new one answers.
 5. Optionally set `LLM_DAILY_LIMIT_PER_USER` low enough that a busy day cannot drain
@@ -530,13 +535,12 @@ Spend cap:
 
 ---
 
-## 9. What only you can do
+## 11. What only you can do
 
-- **Create the TiDB Cloud (or other MySQL 8) database, the Render and Vercel
-  accounts/projects.**
-- Paste every secret into the Render and Vercel dashboards (`sync: false` values, the
-  `ca.pem` Secret File, `VITE_API_URL`).
-- Click **Deploy** on Render and Vercel, and apply the Render Blueprint.
+- **Create the TiDB Cloud (or other MySQL 8) instance and the Vercel projects.**
+- Paste the secrets into Vercel (or let the CLI push them from
+  `deploy-secrets/vercel-backend-env.txt`), and set `VITE_API_URL`.
+- Click through the **CORS loop** (frontend URL → backend `CORS_ORIGINS` → redeploy).
 - Create the Gemini key and set the spend cap.
 - Choose and store the admin password, and run `create_user.py` against the cloud DB.
 - Rotate the Gemini key that was pasted into a chat earlier.

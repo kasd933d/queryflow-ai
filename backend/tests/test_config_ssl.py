@@ -1,7 +1,8 @@
-"""DB_SSL_CA_PEM support for hosts without secret files (Hugging Face Spaces)."""
+"""DB_SSL_CA_PEM support for hosts without secret files (Vercel: /tmp is all we get)."""
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,8 @@ def test_pem_text_is_written_to_a_file_and_used_for_tls():
 
     ca_path = Path(settings.db_ssl_ca)
     assert ca_path.is_file()
+    # The temp directory is /tmp on a serverless host.
+    assert ca_path.parent == Path(tempfile.gettempdir())
     assert ca_path.read_text(encoding="utf-8") == PEM
     assert settings.ssl_connect_args == {
         "ssl": {"ca": str(ca_path), "check_hostname": True}

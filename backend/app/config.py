@@ -35,7 +35,11 @@ def _normalize_pem(value: str) -> str:
 
 
 def _write_ca_temp_file(pem: str) -> Path:
-    """Write the certificate to a private file, because PyMySQL needs a path."""
+    """Write the certificate to a private file, because PyMySQL needs a path.
+
+    `tempfile.gettempdir()` is `/tmp`, the one writable location on Vercel; the
+    file is rewritten only when its content differs, so warm instances reuse it.
+    """
     path = Path(tempfile.gettempdir()) / CA_TEMP_FILENAME
     try:
         current: str | None = path.read_text(encoding="utf-8")
@@ -78,11 +82,19 @@ class Settings(BaseSettings):
     # the CA certificate the provider gives you; leave it empty for local MySQL.
     db_ssl_ca: str = ""
     db_ssl_verify_identity: bool = True
-    # Hosts without secret files (Hugging Face Spaces) store the CA certificate
-    # as a plain variable instead. This text is written to a private temp file at
-    # startup and that path is used as DB_SSL_CA. A single-line value with
-    # literal "\\n" escapes is accepted. An explicit DB_SSL_CA always wins.
+    # Hosts without secret files (Vercel) store the CA certificate as a plain
+    # variable instead. This text is written to a private temp file at startup
+    # (Vercel's only writable directory is /tmp) and that path is used as
+    # DB_SSL_CA. A single-line value with literal "\\n" escapes is accepted.
+    # An explicit DB_SSL_CA always wins.
     db_ssl_ca_pem: str = ""
+
+    # Serverless hosts run many short-lived instances, each with its own pool,
+    # against a database with a hard connection cap. Keep the pools small: the
+    # worst case per instance is three engines x (size + overflow).
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+    db_pool_timeout: int = 15
 
     # Used only by the admin scripts (create_user, revoke_sessions, purge, tests).
     db_admin_user: str = "root"

@@ -15,6 +15,9 @@ venv/
 .pytest_cache/
 .ruff_cache/
 
+# Vercel CLI state (per-directory project link)
+.vercel/
+
 # Node
 node_modules/
 dist/

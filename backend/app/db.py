@@ -1,5 +1,10 @@
 """SQLAlchemy engines for the three MySQL accounts.
 
+Every piece of state that has to be correct (idempotency keys, the daily LLM
+counter, audit rows, sessions) lives in MySQL, so any instance may serve any
+request and a recycled instance loses nothing. Only the connection pools and the
+schema cache are per process, and both are rebuilt on demand.
+
 `qf_reader` is used for every generated read query and can only SELECT the data
 tables. `qf_writer` is used for the confirmed single-row inserts. `qf_audit` owns
 `ai_audit_logs` (SELECT + INSERT only), so raw prompts never pass through the
@@ -35,8 +40,14 @@ def _make_engine(url: str) -> Engine:
         # five minutes, so recycle well before that rather than the MySQL 8
         # default of 30 minutes. Harmless for a local MySQL.
         pool_recycle=280,
-        pool_size=5,
-        max_overflow=5,
+        # Small on purpose: a serverless host runs many instances, each with its
+        # own three engines, and TiDB caps concurrent connections. The defaults
+        # (5 + 5) suit a single long-lived uvicorn process; the deployment sets
+        # these to 2 + 2 so one instance holds at most 12 connections.
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        # Do not make a request wait the 30 s default for a free connection.
+        pool_timeout=settings.db_pool_timeout,
         connect_args={
             "connect_timeout": 5,
             "read_timeout": 30,

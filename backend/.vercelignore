@@ -1,0 +1,12 @@
+# Uploaded only for the API function: app/ + requirements.txt + vercel.json.
+# Local tooling and tests would otherwise inflate the 500 MB bundle.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+tests/
+scripts/
+Procfile
+*.md

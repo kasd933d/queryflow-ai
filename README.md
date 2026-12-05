@@ -323,25 +323,28 @@ DB_HOST=<host> DB_PORT=<port> DB_NAME=queryflow DB_SSL_CA=./ca.pem \
 Further users are created the same way; `scripts/revoke_sessions.py --username <name>` signs one out
 without changing the password.
 
-**3. API on Render.** `render.yaml` is a blueprint for a Python web service (`rootDir: backend`,
-start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/api/health`).
-Secrets marked `sync: false` are pasted into the Render dashboard. Any other host works too: install
-`backend/requirements.txt` and run the same command (`backend/Procfile` has it for hosts that read
-one). Set `APP_ENV=production` and `CORS_ORIGINS` to the SPA's origin.
+**3. API on Vercel (Python function).** Its own Vercel project with Root Directory `backend`:
+`app/main.py` exports the FastAPI `app`, and `backend/vercel.json` sets region `sin1` and
+`maxDuration: 300` (the Hobby maximum, ~10x a slow Gemini turn). The CA certificate travels as the
+`DB_SSL_CA_PEM` variable, because Vercel's filesystem is read-only apart from `/tmp`; the app writes
+it there at startup. Set `APP_ENV=production` and `CORS_ORIGINS` to the SPA's origin. Any other
+Python host still works: install `backend/requirements.txt` and run
+`uvicorn app.main:app --host 0.0.0.0 --port $PORT` (`backend/Procfile` has that line).
 
-**4. Frontend on Vercel or Netlify.** Root directory `frontend`, build `npm run build`, output `dist`.
-`frontend/vercel.json` adds the SPA rewrite so a deep link serves `index.html`. Set `VITE_API_URL` to
-the API origin (`https://queryflow-api.onrender.com`) in the host's environment variables — it is
-baked in at build time, so change it before building, and redeploy after changing it. Netlify uses
-the same build/output and a `[[redirects]]` rule equivalent to the Vercel rewrite.
+**4. Frontend on Vercel (or Netlify).** Root directory `frontend`, build `npm run build`, output
+`dist`. `frontend/vercel.json` adds the SPA rewrite so a deep link serves `index.html`. Set
+`VITE_API_URL` to the API origin (`https://queryflow-api.vercel.app`) in the host's environment
+variables — it is baked in at build time, so change it before building, and redeploy after changing
+it. Netlify uses the same build/output and a `[[redirects]]` rule equivalent to the Vercel rewrite.
 
 **5. Check it.** Load the SPA, sign in, ask one question, and confirm `GET /api/health` reports
 `status: "ok"` with `database.connected: true`. If the browser shows a CORS error, `CORS_ORIGINS`
 does not list the SPA's exact origin (scheme included, no trailing slash).
 
-Rate limits and the daily cap are in-process/DB-backed respectively: run **one** worker (the default)
-for the per-minute limiter to be exact across clients, and keep `LLM_DAILY_LIMIT_PER_USER` low enough
-that a busy day cannot drain your provider credits.
+The daily LLM cap, idempotency and audit rows are all MySQL rows, so any instance may serve any
+request. The **per-minute** limits are in-process memory: exact for one uvicorn worker, approximate on
+Vercel, where several instances each keep their own counters. Keep `LLM_DAILY_LIMIT_PER_USER` low
+enough that a busy day cannot drain your provider credits.
 
 ## Secrets in this repository
 
@@ -371,8 +374,10 @@ backend/tests/      guard, insert, schema, token, auth, router and HTTP tests
 frontend/src/       api client, hooks, components, utils, tests
 DEPLOY.md           deployment runbook: env vars, checklist, smoke tests
 db/grants_cloud.sql  least-privilege accounts for a hosted MySQL (host '%')
-render.yaml         Render blueprint for the API
-backend/Procfile    one-line start command for hosts that read one
+backend/vercel.json Vercel project config: region sin1, maxDuration 300
+backend/.vercelignore  keeps .venv/tests out of the function bundle
+backend/Procfile    one-line uvicorn command for hosts that read one
+render.yaml         legacy Render blueprint (no longer the deployment route)
 frontend/vercel.json  SPA build + rewrite for Vercel
 ```
 
