@@ -203,6 +203,24 @@ def test_insert_data_pairs_are_converted_to_a_dict():
     assert decision.parsed_insert_data == {"name": "Sara Ahmed", "email": "sara@test.com"}
 
 
+def test_read_reply_with_insert_fields_is_normalised_not_retried():
+    """A provider that echoes INSERT fields on a READ must not cost a retry."""
+    payload = coerce_decision_payload(
+        {
+            "intent": "READ",
+            "target_table": "orders",
+            "parsed_insert_data": [{"column": "status", "value": "delivered"}],
+            "sql_query": "SELECT COUNT(*) FROM orders WHERE status = %s",
+            "sql_params": ["delivered"],
+            "natural_language_explanation": "Counts delivered orders.",
+        }
+    )
+    decision = AIDecision.model_validate(payload)
+    assert decision.parsed_insert_data == {}
+    assert decision.target_table is None
+    assert decision.sql_params == ["delivered"]
+
+
 def test_string_params_are_coerced_to_a_list():
     payload = coerce_decision_payload(
         {

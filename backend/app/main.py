@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
-import logging
-import re
+import time
+
+# Started before the heavy imports below so the log line at the end of this
+# module shows what a cold serverless start actually costs.
+_MODULE_STARTED = time.perf_counter()
+
+import logging  # noqa: E402
+import re  # noqa: E402
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -53,11 +59,19 @@ async def harden_responses(request: Request, call_next):
         except ValueError:
             pass
 
+    started = time.perf_counter()
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
+        logger.info(
+            "request %s %s -> %s in %d ms",
+            request.method,
+            request.url.path,
+            response.status_code,
+            int((time.perf_counter() - started) * 1000),
+        )
     return response
 
 
@@ -175,6 +189,9 @@ app.include_router(insert.router, prefix="/api")
 app.include_router(schema.router, prefix="/api")
 app.include_router(logs.router, prefix="/api")
 app.include_router(health.router, prefix="/api")
+
+
+logger.info("startup: app imported in %d ms", int((time.perf_counter() - _MODULE_STARTED) * 1000))
 
 
 @app.get("/")

@@ -86,6 +86,16 @@ def coerce_decision_payload(payload: dict) -> dict:
     are accepted here; the public `AIDecision` shape stays unchanged.
     """
     data = dict(payload or {})
+
+    # Models sometimes echo INSERT-only fields on a READ reply. Those fields are
+    # never used for a read, and rejecting the reply cost a second full provider
+    # call (the invalid-output retry), which doubled the answer time. Drop them
+    # instead; the checks that matter (READ needs sql_query) still apply.
+    intent = str(data.get("intent") or "").strip().upper()
+    if intent in {"READ", "AMBIGUOUS", "UNSUPPORTED"}:
+        data["parsed_insert_data"] = {}
+        data["target_table"] = None
+
     raw_insert = data.get("parsed_insert_data")
     if isinstance(raw_insert, list):
         pairs: dict[str, Any] = {}

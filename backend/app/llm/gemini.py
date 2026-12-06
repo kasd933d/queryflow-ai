@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+from ..config import settings
 from ..errors import LlmError
 from .base import LLMProvider
-
-TIMEOUT_SECONDS = 30
 
 
 class GeminiProvider(LLMProvider):
@@ -21,7 +20,7 @@ class GeminiProvider(LLMProvider):
 
         client = genai.Client(
             api_key=self.api_key,
-            http_options=types.HttpOptions(timeout=TIMEOUT_SECONDS * 1000),
+            http_options=types.HttpOptions(timeout=settings.llm_timeout_seconds * 1000),
         )
 
         contents = [

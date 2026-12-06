@@ -216,8 +216,11 @@ mysql -h gateway01.<region>.prod.aws.tidbcloud.com -P 4000 -u '<prefix>.root' -p
 mysql -h <host> -P 4000 -u '<prefix>.root' -p \
   --ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem < db/grants_cloud.sql
 # Optional demo rows (sample data only — never in a database with real data).
+# Idempotent: running it again adds no duplicate rows. scripts/seed_cloud.py
+# does the same with the admin account from deploy-secrets/admin.env.
 mysql -h <host> -P 4000 -u '<prefix>.root' -p \
-  --ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem < db/seed.sql
+  --ssl-mode=VERIFY_IDENTITY --ssl-ca=deploy-secrets/ca.pem --database=queryflow < db/seed.sql
+python scripts/seed_cloud.py
 ```
 
 After the accounts step, sign in once as each one, for example:
@@ -251,6 +254,7 @@ paste, one `KEY=VALUE` per line.
 | `DEFAULT_PROVIDER` | `gemini` | yes | In the file. |
 | `DEFAULT_MODEL` | `gemini-3.5-flash-lite` | yes | In the file (`gemini-2.5-flash` is retired). |
 | `GEMINI_MODELS` | `gemini-3.5-flash-lite,gemini-3.5-flash` | optional | Comma-separated catalog; first entry is the default. |
+| `LLM_TIMEOUT_SECONDS` | `15` | optional | Per-attempt provider timeout. A transient failure is retried once, so the worst case stays far below the host's 300 s function limit. |
 | `RATE_LIMIT_PER_MINUTE` | `30` | optional | Per-user requests per minute on `/api/chat` and `/api/execute-insert` (`0` disables). |
 | `RATE_LIMIT_PER_IP_PER_MINUTE` | `20` | optional | Per-IP ceiling on `/api/chat`; raise it when many users share one IP. |
 | `LLM_DAILY_LIMIT_PER_USER` | `100` | optional | LLM calls per user per UTC day, the public cost ceiling (`0` disables). |

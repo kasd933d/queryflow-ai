@@ -106,6 +106,10 @@ class Settings(BaseSettings):
 
     default_provider: str = "gemini"
     default_model: str = "gemini-3.5-flash-lite"
+    # Per-request HTTP timeout for a provider call. Kept well below the host's
+    # function limit: a slow provider must fail fast enough for the single retry
+    # (at most two calls) to still fit inside it.
+    llm_timeout_seconds: int = 15
     gemini_api_key: str = ""
     openai_api_key: str = ""
     groq_api_key: str = ""

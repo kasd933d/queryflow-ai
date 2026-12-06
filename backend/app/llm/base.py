@@ -76,13 +76,7 @@ class LLMProvider(ABC):
 
         system = f"{system_prompt}\n\n{JSON_SHAPE}"
 
-        try:
-            raw = self._complete(system, messages, chosen_model)
-        except LlmError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - network / SDK failures
-            logger.warning("LLM request failed for %s: %s", self.provider_id, type(exc).__name__)
-            raise LlmError("The AI provider could not be reached. Please retry.") from exc
+        raw = self._complete_with_retry(system, messages, chosen_model)
 
         try:
             return parse_decision(raw)
@@ -100,7 +94,7 @@ class LLMProvider(ABC):
             logger.info("Retrying %s once after invalid output: %s", self.provider_id, first_error)
 
         try:
-            raw_retry = self._complete(system, retry_messages, chosen_model)
+            raw_retry = self._complete_with_retry(system, retry_messages, chosen_model)
             return parse_decision(raw_retry)
         except LlmError:
             raise
@@ -110,10 +104,38 @@ class LLMProvider(ABC):
                 "The AI returned an unusable response twice. Please rephrase and try again."
             ) from exc
 
+    def _complete_with_retry(self, system: str, messages: list[dict], model: str) -> str:
+        """Call the adapter, retrying once on a transient provider failure.
+
+        Each attempt is bounded by `settings.llm_timeout_seconds`, so the worst
+        case is two short attempts rather than one long hang. A failure the
+        adapter already classified as LlmError is not retried.
+        """
+        try:
+            return self._complete(system, messages, model)
+        except LlmError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - network / SDK failures
+            logger.warning(
+                "LLM request failed for %s (%s); retrying once",
+                self.provider_id,
+                type(exc).__name__,
+            )
+
+        try:
+            return self._complete(system, messages, model)
+        except LlmError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "LLM retry failed for %s (%s)", self.provider_id, type(exc).__name__
+            )
+            raise LlmError("The AI provider could not be reached. Please retry.") from exc
+
     # ---- adapter hook ----------------------------------------------------
     @abstractmethod
     def _complete(self, system_prompt: str, messages: list[dict], model: str) -> str:
-        """Return raw text from the provider (JSON mode, temperature 0, 30s timeout)."""
+        """Return raw text from the provider (JSON mode, temperature 0, bounded timeout)."""
 
 
 def get_provider(provider_id: str | None) -> LLMProvider:
