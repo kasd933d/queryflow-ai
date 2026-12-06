@@ -32,12 +32,43 @@ def daily_usage(username: str) -> int:
     return int(used or 0)
 
 
-def consume_daily_quota(username: str) -> int:
-    """Count one LLM call for the user, raising 429 once the daily cap is spent."""
-    limit = int(settings.llm_daily_limit_per_user)
-    if limit <= 0:
+def daily_limit_for(is_admin: bool = False) -> int:
+    """The operator's account keeps the full cap; self-registered users get less."""
+    if is_admin:
+        return int(settings.llm_daily_limit_per_user)
+    return int(settings.signup_llm_daily_limit)
+
+
+def global_usage_today(connection) -> int:
+    """Every LLM call by every user today, summed from the per-user counters."""
+    total = connection.exec_driver_sql(
+        f"SELECT COALESCE(SUM(request_count), 0) FROM {COUNTER_TABLE}"
+        " WHERE usage_date = %s",
+        (_today(),),
+    ).scalar()
+    return int(total or 0)
+
+
+def consume_daily_quota(username: str, is_admin: bool = False) -> int:
+    """Count one LLM call, raising 429 once a per-user or global cap is spent."""
+    limit = daily_limit_for(is_admin)
+    global_limit = int(settings.global_llm_daily_limit)
+    if limit <= 0 and global_limit <= 0:
         return 0
+
     with write_connection() as connection:
+        # Checked before the provider is called, so a spent demo never spends a
+        # token: the friendly "try tomorrow" message is free.
+        if global_limit > 0 and global_usage_today(connection) >= global_limit:
+            raise ApiError(
+                429,
+                "GLOBAL_LIMIT_REACHED",
+                "The shared daily demo limit has been reached. Please come back tomorrow.",
+            )
+
+        if limit <= 0:
+            return 0
+
         connection.exec_driver_sql(
             f"INSERT INTO {COUNTER_TABLE} (app_user, usage_date, request_count)"
             " VALUES (%s, %s, 1)"
@@ -51,11 +82,11 @@ def consume_daily_quota(username: str) -> int:
         ).scalar()
 
     used = int(used or 1)
-    if limit > 0 and used > limit:
+    if used > limit:
         raise ApiError(
             429,
             "DAILY_LIMIT_REACHED",
-            f"You have reached the daily limit of {limit} AI questions."
+            f"You have reached today's limit of {limit} AI questions."
             " It resets at 00:00 UTC.",
         )
     return used

@@ -19,6 +19,10 @@ from .schema_service import live_schema_text
 logger = logging.getLogger(__name__)
 
 BLOCKED_MESSAGE = "That request would change data, and QueryFlow AI only runs read-only queries."
+INSERT_ADMIN_ONLY_MESSAGE = (
+    "Adding records is limited to the workspace owner on this demo, so your account"
+    " is read-only. I can still answer questions about the existing data."
+)
 QUERY_FAILED_MESSAGE = (
     "I validated the query but MySQL could not run it. Please rephrase the question or try again."
 )
@@ -186,17 +190,21 @@ def _run_insert(payload: ChatRequest, decision: AIDecision, actor: str) -> dict[
     }
 
 
-def handle_chat(payload: ChatRequest, actor: str = "system") -> dict[str, Any]:
+def handle_chat(
+    payload: ChatRequest, actor: str = "system", is_admin: bool = False
+) -> dict[str, Any]:
     """Full request flow. Raises LlmError / DatabaseUnavailable for HTTP mapping.
 
-    `actor` is the signed-in username and is recorded on every audit row. The
-    per-step timings are logged once per request, which is how a slow answer is
-    attributed to the model, the database or the host instead of guessed at.
+    `actor` is the signed-in username and is recorded on every audit row.
+    `is_admin` decides whether the insert flow is reachable at all; it comes from
+    the database on every request, never from the client. The per-step timings
+    are logged once per request, which is how a slow answer is attributed to the
+    model, the database or the host instead of guessed at.
     """
     started = time.perf_counter()
     marks: dict[str, int] = {}
     try:
-        return _handle_chat(payload, actor, marks)
+        return _handle_chat(payload, actor, marks, is_admin)
     finally:
         marks["total_ms"] = _ms(started)
         logger.info(
@@ -206,7 +214,7 @@ def handle_chat(payload: ChatRequest, actor: str = "system") -> dict[str, Any]:
 
 
 def _handle_chat(
-    payload: ChatRequest, actor: str, marks: dict[str, int]
+    payload: ChatRequest, actor: str, marks: dict[str, int], is_admin: bool
 ) -> dict[str, Any]:
     provider = get_provider(payload.provider)
     if not provider.is_configured():
@@ -266,9 +274,30 @@ def _handle_chat(
         }
 
     if decision.intent == Intent.INSERT:
+        if not is_admin:
+            audit_started = time.perf_counter()
+            audit_id = log_action(
+                payload.message,
+                Intent.INSERT,
+                AuditStatus.BLOCKED,
+                decision.sql_query,
+                actor=actor,
+            )
+            marks["audit_ms"] = _ms(audit_started)
+            return {
+                "status": "UNSUPPORTED",
+                "decision": _decision_json(decision),
+                "assistant_message": INSERT_ADMIN_ONLY_MESSAGE,
+                "audit_log_id": audit_id,
+            }
         return _run_insert(payload, decision, actor)
 
     return _run_read(payload, decision, provider, model, actor, marks)
 
 
-__all__ = ["handle_chat", "count_clarification_turns", "BLOCKED_MESSAGE"]
+__all__ = [
+    "handle_chat",
+    "count_clarification_turns",
+    "BLOCKED_MESSAGE",
+    "INSERT_ADMIN_ONLY_MESSAGE",
+]

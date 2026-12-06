@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AlertTriangle, MessageSquare, RotateCcw, Sparkles, User } from 'lucide-react';
+import { AlertTriangle, Clock, MessageSquare, RotateCcw, Sparkles, User } from 'lucide-react';
 import { IntentBadge } from './Badges.jsx';
 import ClarificationOptions from './ClarificationOptions.jsx';
 import InsertPreviewCard from './InsertPreviewCard.jsx';
@@ -56,8 +56,28 @@ function EmptyState({ onSelect }) {
   );
 }
 
+// A spent daily budget is not a failure: it resets on its own, so it gets a
+// calmer card than an error and no Retry button.
+const LIMIT_CODES = new Set(['DAILY_LIMIT_REACHED', 'GLOBAL_LIMIT_REACHED']);
+
 function AssistantMessage({ message, onChoose, onRetry, onRefreshData }) {
   if (message.type === 'loading') return <LoadingMessage />;
+
+  if (message.type === 'error' && LIMIT_CODES.has(message.errorCode)) {
+    return (
+      <div className="qf-card w-full max-w-2xl border-amber-200 p-4 dark:border-amber-500/40">
+        <div className="flex items-start gap-2 text-sm text-amber-800 dark:text-amber-200">
+          <Clock size={16} className="mt-0.5 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p>{message.content}</p>
+            <p className="mt-1 text-[11px] text-amber-700/80 dark:text-amber-300/70">
+              Limits reset at 00:00 UTC. You can still read the schema and your history.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (message.type === 'error') {
     return (

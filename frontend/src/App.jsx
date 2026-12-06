@@ -147,7 +147,7 @@ function Workspace({ user, onSignOut }) {
 export default function App() {
   const auth = useAuth();
 
-  if (!auth.session) return <LoginScreen onLogin={auth.login} />;
+  if (!auth.session) return <LoginScreen onLogin={auth.login} onRegister={auth.register} />;
 
   return <Workspace user={auth.session.user} onSignOut={auth.logout} />;
 }

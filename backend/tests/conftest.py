@@ -24,8 +24,14 @@ os.environ.setdefault("HISTORY_MAX_MESSAGES", "10")
 os.environ.setdefault("RATE_LIMIT_PER_MINUTE", "600")
 os.environ.setdefault("RATE_LIMIT_PER_IP_PER_MINUTE", "600")
 # The API tests never touch MySQL, so the daily counter is off unless a test
-# enables it on purpose.
+# enables it on purpose — including the global cap, which would otherwise read
+# the counter table.
 os.environ.setdefault("LLM_DAILY_LIMIT_PER_USER", "0")
+os.environ.setdefault("SIGNUP_LLM_DAILY_LIMIT", "0")
+os.environ.setdefault("GLOBAL_LLM_DAILY_LIMIT", "0")
+os.environ.setdefault("SIGNUP_DAILY_LIMIT", "0")
+os.environ.setdefault("SIGNUP_ENABLED", "true")
+os.environ.setdefault("TURNSTILE_SECRET", "")
 os.environ.setdefault("GEMINI_API_KEY", "test-gemini-key")
 os.environ.setdefault("OPENAI_API_KEY", "")
 os.environ.setdefault("GROQ_API_KEY", "")

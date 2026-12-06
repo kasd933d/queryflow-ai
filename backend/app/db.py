@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 _reader_engine: Engine | None = None
 _writer_engine: Engine | None = None
 _audit_engine: Engine | None = None
+_auth_engine: Engine | None = None
 
 # MySQL codes that mean "the link to the server failed", not "the statement was
 # wrong": 2003/2006/2013 client-side, 1040/1129/1130/1203 server-side (too many
@@ -132,6 +133,13 @@ def audit_engine() -> Engine:
     return _audit_engine
 
 
+def auth_engine() -> Engine:
+    global _auth_engine
+    if _auth_engine is None:
+        _auth_engine = _make_engine(settings.auth_database_url)
+    return _auth_engine
+
+
 @contextmanager
 def read_connection() -> Iterator[Connection]:
     try:
@@ -171,6 +179,21 @@ def audit_connection() -> Iterator[Connection]:
     except DatabaseUnavailable:
         raise
     except Exception as exc:  # noqa: BLE001 - link failure becomes a 503
+        if is_link_error(exc):
+            raise DatabaseUnavailable(str(exc)) from exc
+        raise
+
+
+@contextmanager
+def auth_connection() -> Iterator[Connection]:
+    """Registration only: SELECT + INSERT on app_users, nothing else."""
+    try:
+        with _connect(auth_engine()) as connection:
+            with connection.begin():
+                yield connection
+    except DatabaseUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001
         if is_link_error(exc):
             raise DatabaseUnavailable(str(exc)) from exc
         raise

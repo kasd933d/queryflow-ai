@@ -143,18 +143,19 @@ def stub_identity(monkeypatch, identity):
 
 def test_require_user_returns_the_session_user(monkeypatch):
     token, _ = auth.create_session_token(9, "imran")
-    stub_identity(monkeypatch, ("imran", True, 0))
+    stub_identity(monkeypatch, ("imran", True, 0, False))
 
     user = auth.require_user(f"Bearer {token}")
 
     assert user.username == "imran"
     assert user.id == 9
+    assert user.is_admin is False
 
 
 def test_require_user_rejects_a_token_whose_epoch_was_bumped(monkeypatch):
     """Revoking a session must not wait for the token to expire."""
     token, _ = auth.create_session_token(9, "imran")
-    stub_identity(monkeypatch, ("imran", True, 1))
+    stub_identity(monkeypatch, ("imran", True, 1, False))
 
     with pytest.raises(HTTPException) as revoked:
         auth.require_user(f"Bearer {token}")
@@ -166,7 +167,7 @@ def test_require_user_rejects_a_token_whose_epoch_was_bumped(monkeypatch):
 def test_require_user_rejects_a_deactivated_or_deleted_account(monkeypatch):
     token, _ = auth.create_session_token(9, "imran")
 
-    stub_identity(monkeypatch, ("imran", False, 0))
+    stub_identity(monkeypatch, ("imran", False, 0, False))
     with pytest.raises(HTTPException) as inactive:
         auth.require_user(f"Bearer {token}")
 
@@ -188,6 +189,14 @@ def test_session_token_without_an_epoch_still_validates():
     legacy = f"{auth._b64encode(payload)}.{auth._sign(payload)}"
 
     assert auth.verify_session_token(legacy).session_epoch == 0
+
+
+def test_admin_flag_comes_from_the_database_not_the_token(monkeypatch):
+    """A token is only an identity; the role is re-read on every request."""
+    token, _ = auth.create_session_token(9, "imran")
+    stub_identity(monkeypatch, ("imran", True, 0, True))
+
+    assert auth.require_user(f"Bearer {token}").is_admin is True
 
 
 def test_rate_limit_key_is_per_user_then_per_ip(monkeypatch):

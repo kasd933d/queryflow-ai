@@ -139,6 +139,9 @@ $writerUser = Get-Value $render "DB_WRITE_USER"
 $writerPass = Get-Value $render "DB_WRITE_PASSWORD"
 $auditUser  = Get-Value $render "DB_AUDIT_USER"
 $auditPass  = Get-Value $render "DB_AUDIT_PASSWORD"
+# Public sign-up only: SELECT + INSERT on app_users (see db/grants_cloud.sql).
+$authUser   = Get-Value $render "DB_AUTH_USER"
+$authPass   = Get-Value $render "DB_AUTH_PASSWORD"
 if (-not $DatabaseName) {
     $DatabaseName = Get-Value $render "DB_NAME"
     if (-not $DatabaseName) { $DatabaseName = "queryflow" }
@@ -155,7 +158,9 @@ foreach ($item in @(
         @("render-env.txt: DB_WRITE_USER", $writerUser),
         @("render-env.txt: DB_WRITE_PASSWORD", $writerPass),
         @("render-env.txt: DB_AUDIT_USER", $auditUser),
-        @("render-env.txt: DB_AUDIT_PASSWORD", $auditPass))) {
+        @("render-env.txt: DB_AUDIT_PASSWORD", $auditPass),
+        @("render-env.txt: DB_AUTH_USER", $authUser),
+        @("render-env.txt: DB_AUTH_PASSWORD", $authPass))) {
     if (-not $item[1]) { $missing += $item[0] }
 }
 if ($missing.Count -gt 0) {
@@ -302,6 +307,7 @@ addresses must be allowed), and the CA certificate at $caCertPath.
     $grantsText = $grantsText.Replace("'qf_reader'", "'$readerUser'")
     $grantsText = $grantsText.Replace("'qf_writer'", "'$writerUser'")
     $grantsText = $grantsText.Replace("'qf_audit'", "'$auditUser'")
+    $grantsText = $grantsText.Replace("'qf_auth'", "'$authUser'")
     if ($DatabaseName -ne "queryflow") {
         $grantsText = $grantsText -creplace "queryflow\.", "$DatabaseName."
     }
@@ -315,13 +321,14 @@ addresses must be allowed), and the CA certificate at $caCertPath.
     $alterLines = @(
         "ALTER USER '{0}'@'%' IDENTIFIED BY '{1}';" -f $readerUser, $readerPass,
         "ALTER USER '{0}'@'%' IDENTIFIED BY '{1}';" -f $writerUser, $writerPass,
-        "ALTER USER '{0}'@'%' IDENTIFIED BY '{1}';" -f $auditUser,  $auditPass
+        "ALTER USER '{0}'@'%' IDENTIFIED BY '{1}';" -f $auditUser,  $auditPass,
+        "ALTER USER '{0}'@'%' IDENTIFIED BY '{1}';" -f $authUser,   $authPass
     )
     Set-Content -LiteralPath $alterFile -Value $alterLines -Encoding UTF8
     $altered = Invoke-MySql -User $adminUser -Password $adminPass -SqlFile $alterFile
     Remove-Item -LiteralPath $alterFile -Force -ErrorAction SilentlyContinue
     if ($altered.ExitCode -ne 0) { Write-Host $altered.Output; Fail "could not align the account passwords" }
-    Write-Host ("      accounts ready: {0}, {1}, {2}" -f $readerUser, $writerUser, $auditUser)
+    Write-Host ("      accounts ready: {0}, {1}, {2}, {3}" -f $readerUser, $writerUser, $auditUser, $authUser)
 
     # ------------------------------------------------ 5. first admin
     Write-Host "[5/6] Creating (or updating) your first admin account ..."
@@ -365,6 +372,8 @@ addresses must be allowed), and the CA certificate at $caCertPath.
         DB_WRITE_PASSWORD         = $writerPass
         DB_AUDIT_USER             = $auditUser
         DB_AUDIT_PASSWORD         = $auditPass
+        DB_AUTH_USER              = $authUser
+        DB_AUTH_PASSWORD          = $authPass
         DB_ADMIN_USER             = $adminUser
         DB_ADMIN_PASSWORD         = $adminPass
         DB_SSL_CA                 = $caCertPath
@@ -425,6 +434,23 @@ addresses must be allowed), and the CA certificate at $caCertPath.
     $auditLog = Invoke-MySql -User $auditUser -Password $auditPass -Database $DatabaseName `
         -Statement "SELECT COUNT(*) FROM ai_audit_logs"
     Add-Check "audit can read the audit log" ($auditLog.ExitCode -eq 0) (($auditLog.Output -split "`r?`n" | Select-Object -First 1))
+
+    $authRead = Invoke-MySql -User $authUser -Password $authPass -Database $DatabaseName `
+        -Statement "SELECT COUNT(*) FROM app_users"
+    Add-Check "sign-up account can read app_users" ($authRead.ExitCode -eq 0) (($authRead.Output -split "`r?`n" | Select-Object -First 1))
+
+    # A rolled-back INSERT proves the grant without leaving a row behind.
+    $authWrite = Invoke-MySql -User $authUser -Password $authPass -Database $DatabaseName `
+        -Statement "START TRANSACTION; INSERT INTO app_users (username, password_hash) VALUES ('signup probe', 'x'); ROLLBACK;"
+    Add-Check "sign-up account can INSERT app_users (rolled back)" ($authWrite.ExitCode -eq 0) (($authWrite.Output -split "`r?`n" | Select-Object -First 1))
+
+    $authData = Invoke-MySql -User $authUser -Password $authPass -Database $DatabaseName `
+        -Statement "SELECT COUNT(*) FROM customers"
+    Add-Check "sign-up account cannot read customers" ($authData.ExitCode -ne 0) (($authData.Output -split "`r?`n" | Select-Object -First 1))
+
+    $authAudit = Invoke-MySql -User $authUser -Password $authPass -Database $DatabaseName `
+        -Statement "SELECT COUNT(*) FROM ai_audit_logs"
+    Add-Check "sign-up account cannot read the audit log" ($authAudit.ExitCode -ne 0) (($authAudit.Output -split "`r?`n" | Select-Object -First 1))
 
     $users = Invoke-MySql -User $adminUser -Password $adminPass -Database $DatabaseName `
         -Statement "SELECT username FROM app_users ORDER BY id"

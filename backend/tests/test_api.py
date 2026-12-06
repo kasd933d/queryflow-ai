@@ -47,11 +47,13 @@ class FakeIdempotencyStore:
 @pytest.fixture(autouse=True)
 def stub_session_identity(monkeypatch):
     """No MySQL: an issued token belongs to an active user at its own epoch."""
-    accounts: dict[int, tuple[str, bool, int]] = {}
+    accounts: dict[int, tuple[str, bool, int, bool]] = {}
     real_create = auth_service.create_session_token
 
     def record_issue(user_id, username, ttl_minutes=None, session_epoch=0):
-        accounts[int(user_id)] = (str(username), True, int(session_epoch))
+        # The operator's account signs in as an admin, which is what the insert
+        # tests exercise; `register` tests add normal users explicitly.
+        accounts[int(user_id)] = (str(username), True, int(session_epoch), True)
         return real_create(user_id, username, ttl_minutes, session_epoch)
 
     monkeypatch.setattr(auth_service, "create_session_token", record_issue)
@@ -141,7 +143,7 @@ def test_daily_cap_answers_429_without_calling_the_model(client, monkeypatch):
     """The daily quota is a spend guard, so it must short-circuit the request."""
     from app.routes import chat as chat_routes
 
-    def spent(username):  # noqa: ARG001
+    def spent(username, is_admin=False):  # noqa: ARG001
         raise ApiError(429, "DAILY_LIMIT_REACHED", "Daily limit reached.")
 
     monkeypatch.setattr(chat_routes, "consume_daily_quota", spent)

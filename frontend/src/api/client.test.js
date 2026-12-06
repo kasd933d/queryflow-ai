@@ -52,6 +52,22 @@ describe('api client session handling', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it('posts a registration without a token and without the optional email', async () => {
+    const fetchMock = mockFetch({ status: 201, body: { token: 't', user: { id: 2, username: 'new_user' } } });
+
+    await api.register({ username: 'new_user', password: 'correct horse 42' });
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/api\/auth\/register$/);
+    expect(JSON.parse(options.body)).toEqual({
+      username: 'new_user',
+      password: 'correct horse 42',
+      email: null,
+      turnstile_token: null,
+    });
+    expect(options.headers.Authorization).toBeUndefined();
+  });
+
   it('posts credentials to the login endpoint without a token', async () => {
     const fetchMock = mockFetch({ body: { token: 't', user: { id: 1, username: 'sara' } } });
 

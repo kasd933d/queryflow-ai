@@ -54,15 +54,18 @@ Order:
 
    It first runs `scripts/make_env.ps1`, which copies the host/port into
    `render-env.txt` and — because TiDB Cloud Starter requires its instance
-   prefix in every user name — turns the three accounts into
-   `<prefix>.qf_reader`, `<prefix>.qf_writer` and `<prefix>.qf_audit` there.
+   prefix in every user name — turns the four accounts into
+   `<prefix>.qf_reader`, `<prefix>.qf_writer`, `<prefix>.qf_audit` and
+   `<prefix>.qf_auth` there.
    Then it tests the TLS connection, creates the `queryflow` database, imports
    `db/schema.sql` and `deploy-secrets/grants_cloud.rendered.sql` under exactly
    those prefixed names, creates your first admin from
    `deploy-secrets/first-admin.env` (`FIRST_ADMIN_USERNAME=` and
    `FIRST_ADMIN_PASSWORD=`; the script never prompts for it, and fails with a
-   clear message if either line is empty), and verifies the tables, the three
-   accounts' privileges, and that no `test` account exists. Re-running is safe and
+   clear message if either line is empty), and verifies the tables, the four
+   accounts' privileges (including that `qf_auth` can insert an account but
+   cannot read `customers` or the audit log), and that no `test` account exists.
+   Re-running is safe and
    never prints a password.
 4. **Backend project** on Vercel (Root Directory `backend`), variables from
    `deploy-secrets/vercel-backend-env.txt`, deploy, check `/api/health`.
@@ -165,9 +168,9 @@ retired on **21 December 2026**, so start on TiDB.
 carry the instance prefix, the part of the admin user before the dot
 (`3pTAoNNegb47Uc8.root` → prefix `3pTAoNNegb47Uc8`). `scripts/make_env.ps1`
 reads `DB_ADMIN_USER` from `admin.env` and writes `<prefix>.qf_reader`,
-`<prefix>.qf_writer` and `<prefix>.qf_audit` into `render-env.txt` (re-running
-never double-prefixes), and `cloud_setup.ps1` creates the accounts under
-exactly those names. A plain MySQL with no dot in the admin name is left
+`<prefix>.qf_writer`, `<prefix>.qf_audit` and `<prefix>.qf_auth` into
+`render-env.txt` (re-running never double-prefixes), and `cloud_setup.ps1`
+creates the accounts under exactly those names. A plain MySQL with no dot in the admin name is left
 unprefixed — nothing to do.
 
 **TLS is mandatory.** With no CA configured, PyMySQL connects in plaintext and
@@ -199,8 +202,8 @@ for the client it finds.
   functions **do not publish fixed outbound addresses** on Hobby, so a public
   deployment needs `0.0.0.0/0` in that list (or a Secure Compute/Static IPs setup,
   which is a paid feature). Accept that exposure consciously: the three app
-  accounts are least-privilege and TLS-verified, and `qf_audit`/`qf_writer` cannot
-  touch `app_users`.
+  accounts are least-privilege and TLS-verified; only `qf_auth` can touch
+  `app_users`, and only by INSERT + SELECT.
 
 **Importing the schema and the accounts.** A hosted database has no shell where
 you can run `mysql < file`, so run these from your machine — or let
@@ -248,6 +251,13 @@ paste, one `KEY=VALUE` per line.
 | `DB_READ_USER`, `DB_READ_PASSWORD` | see above | yes | Cloud MySQL. |
 | `DB_WRITE_USER`, `DB_WRITE_PASSWORD` | see above | yes | Cloud MySQL. |
 | `DB_AUDIT_USER`, `DB_AUDIT_PASSWORD` | see above | yes | Cloud MySQL. |
+| `DB_AUTH_USER`, `DB_AUTH_PASSWORD` | `<prefix>.qf_auth` + generated | yes | Public sign-up only: `SELECT, INSERT` on `app_users`. Created by `scripts/cloud_setup.ps1`. |
+| `SIGNUP_ENABLED` | `true` | optional | `false` closes sign-up immediately, no other change needed. |
+| `SIGNUP_DAILY_LIMIT` | `50` | optional | New accounts per UTC day for the whole deployment. |
+| `SIGNUP_RATE_LIMIT_PER_HOUR` | `5` | optional | Sign-up attempts per client IP per hour. |
+| `SIGNUP_LLM_DAILY_LIMIT` | `20` | optional | LLM calls per day for a self-registered account. |
+| `GLOBAL_LLM_DAILY_LIMIT` | `300` | optional | LLM calls per day across every account; 0 disables the cap. |
+| `TURNSTILE_SECRET` | empty | optional | Cloudflare Turnstile secret; empty skips the human check. |
 | `DB_SSL_CA_PEM` | `-----BEGIN CERTIFICATE-----\n…` | yes | The whole `ca.pem`, **one line with literal `\n`** (the form in the file). |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_CONNECT_TIMEOUT` | `1`, `0`, `15`, `10` | optional | Per-instance pool. Three engines × (1 + 0) = at most 3 MySQL connections per instance, and a 10 s connect timeout instead of PyMySQL's 10 s retry loop. |
 | `GEMINI_API_KEY` | `AIza...` (real key) | yes | Google AI Studio → **API keys** → *Create API key*. |
@@ -548,6 +558,43 @@ the `429`, prompting for the password with no echo.
   earlier in this project: treat it as compromised.
 
 ---
+
+## 9b. Public sign-up: rollout, off switch, removing an account
+
+Sign-up lives in `POST /api/auth/register`; the SPA reaches it from **Create an account** on the sign-in
+screen. Rolling it out to an existing deployment is four steps, all idempotent:
+
+```powershell
+# 1. new columns + unique email index (email optional, is_admin=0 for everyone)
+cd backend; python scripts/migrate_signup.py --promote-admin <your-account>
+cd ..
+
+# 2. the qf_auth grants (re-running is safe; it also re-aligns the passwords)
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/cloud_setup.ps1
+
+# 3. the new environment variables, from deploy-secrets/vercel-backend-env.txt
+#    (DB_AUTH_USER/DB_AUTH_PASSWORD plus the SIGNUP_* and GLOBAL_LLM_DAILY_LIMIT values)
+# 4. redeploy the backend, then the frontend for the new sign-up screen
+```
+
+`--promote-admin` is the only way an account gets `is_admin = 1`; registration always writes 0 and the
+API re-reads the flag on every request, so the role never travels in the token.
+
+**Turn sign-up off instantly**: set `SIGNUP_ENABLED=false` on Vercel (or in `.env`) and redeploy, or just
+`vercel env add SIGNUP_ENABLED production` with `false` and redeploy. The endpoint answers
+`403 SIGNUP_DISABLED`; existing sessions and logins are unaffected.
+
+**Delete an account** with the admin credentials. Its tokens stop working immediately because
+`require_user` finds no row; audit rows are kept on purpose (the log is append-only):
+
+```sql
+DELETE FROM app_users WHERE username = 'name';
+```
+
+**What a public account can do**: read-only chat over `customers`, `products`, `orders`, its own audit
+rows, and its own 20 questions per day (shared 300/day ceiling). Asked to add a record it is told that
+inserts are limited to the workspace owner, and `/api/execute-insert` returns `403 ADMIN_ONLY` even if
+a preview token were somehow obtained.
 
 ## 10. Rotating the Gemini key and capping spend
 

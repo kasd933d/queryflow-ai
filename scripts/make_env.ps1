@@ -14,7 +14,7 @@
 
   What this updates in render-env.txt (and only this):
     DB_HOST, DB_PORT      copied from admin.env when they are filled in there
-    DB_READ_USER, DB_WRITE_USER, DB_AUDIT_USER
+    DB_READ_USER, DB_WRITE_USER, DB_AUDIT_USER, DB_AUTH_USER
                           base name kept, prefix added (or removed when
                           admin.env has no prefix, e.g. a plain local MySQL)
 
@@ -96,7 +96,8 @@ if ($dbPort) { $targets["DB_PORT"] = $dbPort }
 foreach ($pair in @(
         @("DB_READ_USER",  "qf_reader"),
         @("DB_WRITE_USER", "qf_writer"),
-        @("DB_AUDIT_USER", "qf_audit"))) {
+        @("DB_AUDIT_USER", "qf_audit"),
+        @("DB_AUTH_USER",  "qf_auth"))) {
     $current = [string]$render[$pair[0]]
     if (-not $current) { $current = $pair[1] }
     # Drop an old prefix so re-running never stacks "abc.abc.qf_reader".
@@ -116,7 +117,7 @@ if (-not $Quiet) {
     Write-Host ("  render env: {0}" -f $renderPath)
     Write-Host ("  host/port:  {0}:{1}" -f $(if ($dbHost) { $dbHost } else { "(unchanged)" }), $(if ($dbPort) { $dbPort } else { "(unchanged)" }))
     Write-Host ("  prefix:     {0}" -f $(if ($DbPrefix) { $DbPrefix } else { "(none)" }))
-    foreach ($key in @("DB_READ_USER", "DB_WRITE_USER", "DB_AUDIT_USER")) {
+    foreach ($key in @("DB_READ_USER", "DB_WRITE_USER", "DB_AUDIT_USER", "DB_AUTH_USER")) {
         Write-Host ("  {0,-13} {1}" -f ($key + ":"), $targets[$key])
     }
 }

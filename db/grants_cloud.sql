@@ -56,6 +56,13 @@ GRANT SELECT, INSERT, UPDATE ON queryflow.llm_daily_usage TO 'qf_writer'@'%';
 CREATE USER IF NOT EXISTS 'qf_audit'@'%' IDENTIFIED BY 'CHANGE_ME_audit_password';
 GRANT SELECT, INSERT ON queryflow.ai_audit_logs TO 'qf_audit'@'%';
 
+-- qf_auth: public sign-up only. It may INSERT a new account and SELECT to check
+-- for a duplicate, and it can do nothing else: no UPDATE, no DELETE, no access
+-- to the data tables or the audit log. A bug in the registration path therefore
+-- cannot read or change anything but the row it just added.
+CREATE USER IF NOT EXISTS 'qf_auth'@'%' IDENTIFIED BY 'CHANGE_ME_auth_password';
+GRANT SELECT, INSERT ON queryflow.app_users TO 'qf_auth'@'%';
+
 -- No FLUSH PRIVILEGES: GRANT/REVOKE update TiDB's privilege cache directly, and
 -- MySQL 8.0 does not need it after GRANT either. It would only require the
 -- RELOAD privilege, which a TiDB Cloud admin account does not necessarily have.

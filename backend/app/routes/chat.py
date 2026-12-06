@@ -22,6 +22,7 @@ def chat(
     user: SessionUser = Depends(require_user),
 ) -> dict:
     # Every chat call spends provider credits, so it is capped per user per day
-    # even when the per-minute limits would allow it.
-    consume_daily_quota(user.username)
-    return handle_chat(payload, actor=user.username)
+    # and across every user per day, even when the per-minute limits would
+    # allow it. A self-registered account has the smaller share.
+    consume_daily_quota(user.username, is_admin=user.is_admin)
+    return handle_chat(payload, actor=user.username, is_admin=user.is_admin)

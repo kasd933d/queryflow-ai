@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     db_write_password: str = ""
     db_audit_user: str = "qf_audit"
     db_audit_password: str = ""
+    # Public sign-up only: INSERT + SELECT on app_users. It cannot read the data
+    # tables, the audit log or anything else, so a bug in the registration path
+    # cannot turn into a data breach.
+    db_auth_user: str = "qf_auth"
+    db_auth_password: str = ""
     # Cloud MySQL (Aiven, TiDB Cloud, ...) only accepts TLS. Point DB_SSL_CA at
     # the CA certificate the provider gives you; leave it empty for local MySQL.
     db_ssl_ca: str = ""
@@ -127,6 +132,19 @@ class Settings(BaseSettings):
     rate_limit_per_ip_per_minute: int = 20
     # LLM calls per user per UTC day; 0 disables the cap.
     llm_daily_limit_per_user: int = 100
+    # Self-registered accounts get a smaller share of the same provider quota.
+    signup_llm_daily_limit: int = 20
+    # Ceiling across every user per UTC day, so a public demo cannot drain the
+    # key even when each individual user stays under their own cap. 0 disables.
+    global_llm_daily_limit: int = 300
+
+    # Public sign-up. SIGNUP_ENABLED=false closes the endpoint immediately
+    # (no redeploy of anything else is needed).
+    signup_enabled: bool = True
+    signup_daily_limit: int = 50
+    signup_rate_limit_per_hour: int = 5
+    # Optional Cloudflare Turnstile; when empty the human check is skipped.
+    turnstile_secret: str = ""
     audit_retention_days: int = 90
     session_ttl_minutes: int = 720
 
@@ -160,6 +178,7 @@ class Settings(BaseSettings):
             "DB_READ_PASSWORD": self.db_read_password,
             "DB_WRITE_PASSWORD": self.db_write_password,
             "DB_AUDIT_PASSWORD": self.db_audit_password,
+            "DB_AUTH_PASSWORD": self.db_auth_password,
         }
         missing = [name for name, value in required.items() if not value.strip()]
         if missing:
@@ -218,6 +237,10 @@ class Settings(BaseSettings):
     @property
     def audit_database_url(self) -> str:
         return self._database_url(self.db_audit_user, self.db_audit_password)
+
+    @property
+    def auth_database_url(self) -> str:
+        return self._database_url(self.db_auth_user, self.db_auth_password)
 
     @property
     def admin_database_url(self) -> str:

@@ -93,6 +93,16 @@ export const api = {
   baseUrl: BASE_URL,
   login: ({ username, password }) =>
     request('/api/auth/login', { method: 'POST', body: { username, password } }),
+  register: ({ username, password, email, turnstileToken }) =>
+    request('/api/auth/register', {
+      method: 'POST',
+      body: {
+        username,
+        password,
+        email: email || null,
+        turnstile_token: turnstileToken || null,
+      },
+    }),
   me: (options) => request('/api/auth/me', options),
   getHealth: (options) => request('/api/health', options),
   getModels: (options) => request('/api/models', options),

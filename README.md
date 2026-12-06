@@ -38,7 +38,8 @@ uvicorn app.main:app --reload   # http://localhost:8000
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
-Open <http://localhost:5173> and sign in with the account created above. The API docs are at
+Open <http://localhost:5173> and sign in with the account created above, or use **Create an account** on
+that screen to sign up. The API docs are at
 <http://localhost:8000/docs>. In development the Vite dev server proxies `/api` to
 `http://127.0.0.1:8000`, so the SPA uses a relative API path and no `VITE_API_URL` is needed.
 
@@ -47,13 +48,14 @@ locally, a managed MySQL in the cloud) and the API is a plain uvicorn process.
 
 ## Database accounts
 
-`db/grants.sql` creates three least-privilege accounts:
+`db/grants.sql` creates four least-privilege accounts:
 
 | Account | Rights | Used for |
 | --- | --- | --- |
 | `qf_reader` | `SELECT` on `customers`, `products`, `orders`, plus `SELECT` on `app_users` for login | every generated read query, sign-in lookup |
 | `qf_writer` | `SELECT, INSERT` on the data tables; all rights on `insert_idempotency`; `SELECT, INSERT, UPDATE` on `llm_daily_usage` | confirmed inserts, dedupe rows, the daily LLM counter |
 | `qf_audit` | `SELECT, INSERT` on `ai_audit_logs` only | audit rows and `GET /api/logs` |
+| `qf_auth` | `SELECT, INSERT` on `app_users` only | public sign-up (`POST /api/auth/register`) |
 
 The audit table holds raw prompts, so it has its own account: neither data account can read or write
 it, and a guard bug in the read path cannot reach the prompts. No account can `UPDATE` or `DELETE`
@@ -82,9 +84,52 @@ The PRD lists multi-user authentication as a v1 non-goal; it was added at the ow
 - `POST /api/chat`, `/api/execute-insert` and `/api/cancel-insert` record the signed-in username in
   `ai_audit_logs.app_user`, and `GET /api/logs` only returns that user's rows.
 - Rate limits are keyed per signed-in user (falling back to the client IP for anonymous calls).
-- No app account can write `app_users`: create or reset accounts with
-  `python scripts/create_user.py --username sara` (admin credentials, password typed via `getpass`).
-  `app_users` is hidden from `/api/schema` and from the model's schema text.
+- Only `qf_auth` can write `app_users`, and only by INSERT (see *Public sign-up* below). Create,
+  reset or promote accounts with `python scripts/create_user.py --username sara [--admin]`
+  (admin credentials, password typed via `getpass`). `app_users` is hidden from `/api/schema` and
+  from the model's schema text.
+
+## Public sign-up
+
+`POST /api/auth/register` creates a **normal** account and returns the same `{token, expires_at, user}`
+body as login, so the browser is signed in immediately. There is no role in the request: the walkthrough
+writes `is_admin = 0` and only the operator scripts can change that. `GET /api/auth/me` re-reads the
+flag from the database on every request, so a token can never be edited into an admin session.
+
+- **Username**: 3-30 characters, letters/digits/underscore. **Password**: at least 10 characters,
+  rejected when it is a common password, a repeated pattern, or contains the username at least three
+  characters long.
+- **Email is optional** and never used for sign-in. Requiring an address without sending a verification
+  mail would promise a recovery path that does not exist, so it is only stored (lowercase, unique when
+  given) if the person wants to leave one.
+- **Read-only by default.** A self-registered account can ask questions but never insert: the chat
+  answers that adding records is limited to the workspace owner, and `/api/execute-insert` returns
+  `403 ADMIN_ONLY`. Inserts stay with the operator account because every user shares one demo dataset;
+  a per-user row cap would not stop one visitor from filling the customers table that everyone else
+  queries.
+- **Abuse limits.** `SIGNUP_RATE_LIMIT_PER_HOUR` (default 5) per client IP, where the IP comes from the
+  proxy's `X-Forwarded-For`; `SIGNUP_DAILY_LIMIT` (default 50) accounts per UTC day across the whole
+  deployment; a hidden honeypot field; and `SIGNUP_ENABLED=false` closes the endpoint immediately.
+- **Quota.** A new account gets `SIGNUP_LLM_DAILY_LIMIT` calls per UTC day (default 20) while the
+  operator's admin account keeps `LLM_DAILY_LIMIT_PER_USER` (default 100). `GLOBAL_LLM_DAILY_LIMIT`
+  (default 300) caps every account together and answers `429 GLOBAL_LIMIT_REACHED` with a friendly
+  "come back tomorrow" message before the provider is called, so a spent demo costs nothing.
+- **Optional human check.** Set `TURNSTILE_SECRET` and the endpoint verifies a Cloudflare Turnstile
+  token (free); leave it empty and the check is skipped.
+
+Turning sign-up off, deleting an account, or promoting one — all with the admin credentials:
+
+```bash
+# instantly: no new accounts, existing sessions keep working
+vercel env add SIGNUP_ENABLED production   # then enter: false
+# or locally: set SIGNUP_ENABLED=false in .env and restart
+
+# delete a user (their tokens stop working at once; audit rows are kept)
+mysql --database=queryflow -u '<admin>' -p -e "DELETE FROM app_users WHERE username = 'name';"
+
+# make an existing account the operator's
+cd backend && python scripts/migrate_signup.py --promote-admin name
+```
 
 **Existing installations** must add the table, the audit column and the reader grant once (the login
 lookup reads `app_users` through `qf_reader`):
@@ -258,6 +303,7 @@ precedence). `.env` is git-ignored; `.env.example` lists the same keys with plac
 | `DB_READ_USER` / `DB_READ_PASSWORD` | `qf_reader` (TiDB: `<prefix>.qf_reader`) | SELECT-only account for generated queries and the sign-in lookup. |
 | `DB_WRITE_USER` / `DB_WRITE_PASSWORD` | `qf_writer` | Confirmed inserts, dedupe rows, daily LLM counter. |
 | `DB_AUDIT_USER` / `DB_AUDIT_PASSWORD` | `qf_audit` | Audit rows only (`ai_audit_logs`). |
+| `DB_AUTH_USER` / `DB_AUTH_PASSWORD` | `qf_auth` (TiDB: `<prefix>.qf_auth`) | Public sign-up only: `SELECT, INSERT` on `app_users`. |
 | `DB_SSL_CA` | `/etc/secrets/ca.pem` | CA certificate for a hosted MySQL; empty for a local server. |
 | `DB_SSL_VERIFY_IDENTITY` | `true` | Verify the server certificate hostname. |
 | `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | `root`, empty | Operator scripts only (`create_user`, `revoke_sessions`, `purge_audit_logs`), never the app. |
@@ -266,7 +312,13 @@ precedence). `.env` is git-ignored; `.env.example` lists the same keys with plac
 | `GEMINI_MODELS`, `OPENAI_MODELS`, `GROQ_MODELS` | comma separated | Model catalog; the first entry is that provider's default. |
 | `RATE_LIMIT_PER_MINUTE` | `30` | Per-user requests/minute on `/chat` and `/execute-insert`. |
 | `RATE_LIMIT_PER_IP_PER_MINUTE` | `20` | Extra per-IP ceiling on `/api/chat`. |
-| `LLM_DAILY_LIMIT_PER_USER` | `100` | LLM calls per user per UTC day. |
+| `LLM_DAILY_LIMIT_PER_USER` | `100` | LLM calls per user per UTC day (the admin account's cap). |
+| `SIGNUP_LLM_DAILY_LIMIT` | `20` | Same cap for self-registered accounts. |
+| `GLOBAL_LLM_DAILY_LIMIT` | `300` | Calls per UTC day across every account; 0 disables. |
+| `SIGNUP_ENABLED` | `true` | `false` closes `POST /api/auth/register` immediately. |
+| `SIGNUP_DAILY_LIMIT` | `50` | New accounts per UTC day across the deployment. |
+| `SIGNUP_RATE_LIMIT_PER_HOUR` | `5` | Sign-up attempts per client IP per hour. |
+| `TURNSTILE_SECRET` | empty | Cloudflare Turnstile secret; empty skips the human check. |
 | `MAX_ROWS` | `500` | Row cap for a generated SELECT. |
 | `QUERY_TIMEOUT_MS` | `10000` | Per-query MySQL timeout where the server supports one. |
 | `PREVIEW_TTL_MINUTES` | `15` | How long an insert preview stays confirmable. |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from enum import Enum
 from typing import Any, Literal
 
@@ -200,6 +201,44 @@ class CancelInsertRequest(BaseModel):
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=200)
+
+
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,30}$")
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+
+
+class RegisterRequest(BaseModel):
+    """Public sign-up: a normal user only, never a role.
+
+    `email` is optional (see services/signup.py for why) and `website` is a
+    honeypot that a browser leaves empty.
+    """
+
+    username: str = Field(min_length=3, max_length=30)
+    email: str | None = Field(default=None, max_length=150)
+    password: str = Field(min_length=10, max_length=200)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
+    website: str = Field(default="", max_length=200)
+
+    @field_validator("username")
+    @classmethod
+    def username_shape(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not USERNAME_PATTERN.match(cleaned):
+            raise ValueError(
+                "Use 3-30 characters: letters, digits and underscores only."
+            )
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def email_shape(cls, value: str | None) -> str | None:
+        cleaned = (value or "").strip().lower()
+        if not cleaned:
+            return None
+        if not EMAIL_PATTERN.match(cleaned):
+            raise ValueError("Enter a valid email address, for example name@example.com.")
+        return cleaned
 
 
 # --------------------------------------------------------------------------

@@ -40,13 +40,26 @@ export function useAuth() {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  const login = useCallback(async (username, password) => {
-    const data = await api.login({ username, password });
+  const startSession = useCallback((data) => {
     setSessionToken(data.token);
     storeUser(data.user);
     setSession({ token: data.token, user: data.user });
     return data.user;
   }, []);
+
+  const login = useCallback(
+    async (username, password) =>
+      startSession(await api.login({ username, password })),
+    [startSession],
+  );
+
+  // Registration returns the same token shape as login, so a new account is
+  // signed in immediately instead of being sent back to the form.
+  const register = useCallback(
+    async ({ username, password, email }) =>
+      startSession(await api.register({ username, password, email })),
+    [startSession],
+  );
 
   const logout = useCallback(() => {
     setSessionToken(null);
@@ -54,5 +67,5 @@ export function useAuth() {
     setSession(null);
   }, []);
 
-  return { session, login, logout };
+  return { session, login, register, logout };
 }

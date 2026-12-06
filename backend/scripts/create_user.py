@@ -44,6 +44,11 @@ def main() -> int:
         help="password (omit to be prompted; --password is visible in shell history)",
     )
     parser.add_argument("--inactive", action="store_true", help="create the user disabled")
+    parser.add_argument(
+        "--admin",
+        action="store_true",
+        help="make this the operator's account (inserts + the larger daily quota)",
+    )
     args = parser.parse_args()
 
     username = args.username.strip()
@@ -57,11 +62,19 @@ def main() -> int:
     # Resetting a password also bumps `session_epoch`, so tokens minted with the
     # old password stop working immediately.
     statement = (
-        "INSERT INTO app_users (username, password_hash, is_active) VALUES (%s, %s, %s)"
+        "INSERT INTO app_users (username, password_hash, is_active, is_admin)"
+        " VALUES (%s, %s, %s, %s)"
         " ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash),"
-        " is_active = VALUES(is_active), session_epoch = session_epoch + 1"
+        # GREATEST keeps an existing admin an admin when only the password is reset.
+        " is_active = VALUES(is_active), is_admin = GREATEST(is_admin, VALUES(is_admin)),"
+        " session_epoch = session_epoch + 1"
     )
-    params = (username, hash_password(password), 0 if args.inactive else 1)
+    params = (
+        username,
+        hash_password(password),
+        0 if args.inactive else 1,
+        1 if args.admin else 0,
+    )
     action = "disabled" if args.inactive else "created or updated"
 
     with admin_engine().begin() as connection:

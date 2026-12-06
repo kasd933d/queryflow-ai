@@ -37,6 +37,10 @@ GRANT SELECT, INSERT, UPDATE ON queryflow.llm_daily_usage TO 'qf_writer'@'localh
 CREATE USER IF NOT EXISTS 'qf_audit'@'localhost' IDENTIFIED BY 'CHANGE_ME_audit_password';
 GRANT SELECT, INSERT ON queryflow.ai_audit_logs TO 'qf_audit'@'localhost';
 
+-- qf_auth: public sign-up only (SELECT + INSERT on app_users, nothing else).
+CREATE USER IF NOT EXISTS 'qf_auth'@'localhost' IDENTIFIED BY 'CHANGE_ME_auth_password';
+GRANT SELECT, INSERT ON queryflow.app_users TO 'qf_auth'@'localhost';
+
 -- Hosted databases: the app connects from another machine, so the accounts must
 -- be reachable. Replace 'localhost' with '%' in every statement above (or run
 --   UPDATE mysql.user SET host = '%' WHERE user LIKE 'qf\_%';

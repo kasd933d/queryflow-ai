@@ -40,6 +40,15 @@ def execute_insert(
     payload: ExecuteInsertRequest,
     user: SessionUser = Depends(require_user),
 ):
+    if not user.is_admin:
+        # Self-registered accounts are read-only on this demo; the chat refuses
+        # the insert intent too, so this is the second door closed.
+        raise ApiError(
+            403,
+            "ADMIN_ONLY",
+            "Adding records is available to the workspace owner only.",
+        )
+
     claims = _claims_or_410(
         payload.preview_id,
         f"Confirmed insert into {payload.target_table}",

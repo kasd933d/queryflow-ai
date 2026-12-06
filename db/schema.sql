@@ -79,11 +79,18 @@ CREATE TABLE llm_daily_usage (
 CREATE TABLE app_users (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   username VARCHAR(64) NOT NULL,
+  -- Optional contact address for self-registered accounts. It is never used to
+  -- sign in, so an unverified address can only hurt its owner, not the login.
+  email VARCHAR(150) NULL,
   password_hash VARCHAR(255) NOT NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  -- The only role there is. Registration always writes 0; the operator scripts
+  -- promote an account, and the API re-reads this per request.
+  is_admin TINYINT(1) NOT NULL DEFAULT 0,
   session_epoch INT UNSIGNED NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_app_users_username (username)
+  UNIQUE KEY uq_app_users_username (username),
+  UNIQUE KEY uq_app_users_email (email)
 ) ENGINE=InnoDB;
 
 CREATE TABLE ai_audit_logs (

@@ -263,12 +263,42 @@ def test_insert_returns_preview_and_pending_audit(monkeypatch, audits):
 
     monkeypatch.setattr(router_module.insert_guard, "build_preview", fake_build_preview)
 
-    result = router_module.handle_chat(request("add customer Zainab Khan zainab@example.com"))
+    result = router_module.handle_chat(
+        request("add customer Zainab Khan zainab@example.com"), is_admin=True
+    )
 
     assert result["status"] == "INSERT_PREVIEW"
     assert result["preview"]["target_table"] == "customers"
     assert captured["data"] == {"name": "Zainab Khan", "email": "zainab@example.com"}
     assert audits == [("add customer Zainab Khan zainab@example.com", "INSERT", "PENDING_CONFIRMATION")]
+
+
+def test_a_normal_user_gets_no_insert_preview(monkeypatch, audits):
+    """Self-registered accounts are read-only: the insert flow is never entered."""
+    install_provider(
+        monkeypatch,
+        [
+            AIDecision(
+                intent=Intent.INSERT,
+                target_table="customers",
+                parsed_insert_data={"name": "Zainab Khan", "email": "zainab@example.com"},
+                natural_language_explanation="I will add this customer after you confirm.",
+            )
+        ],
+    )
+
+    def fail_build_preview(*args, **kwargs):  # pragma: no cover - must not run
+        raise AssertionError("a normal user must not reach the insert builder")
+
+    monkeypatch.setattr(router_module.insert_guard, "build_preview", fail_build_preview)
+
+    result = router_module.handle_chat(
+        request("add customer Zainab Khan zainab@example.com"), is_admin=False
+    )
+
+    assert result["status"] == "UNSUPPORTED"
+    assert "workspace owner" in result["assistant_message"]
+    assert audits == [("add customer Zainab Khan zainab@example.com", "INSERT", "BLOCKED")]
 
 
 # --------------------------------------------------------------------------

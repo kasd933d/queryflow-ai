@@ -86,6 +86,9 @@ class SessionUser:
     username: str
     expires_at: datetime
     session_epoch: int = 0
+    # Read from the database on every request, never carried in the token: a
+    # token cannot be edited into an administrator session.
+    is_admin: bool = False
 
 
 def create_session_token(
@@ -176,16 +179,22 @@ def authenticate(username: str, password: str) -> SessionUser | None:
     )
 
 
-def session_identity(user_id: int) -> tuple[str, bool, int] | None:
-    """Return (username, is_active, session_epoch), or None when the user is gone."""
+def session_identity(user_id: int) -> tuple[str, bool, int, bool] | None:
+    """Return (username, is_active, session_epoch, is_admin), or None if gone."""
     with read_connection() as connection:
         row = connection.exec_driver_sql(
-            "SELECT username, is_active, session_epoch FROM app_users WHERE id = %s",
+            "SELECT username, is_active, session_epoch, is_admin FROM app_users"
+            " WHERE id = %s",
             (int(user_id),),
         ).mappings().first()
     if row is None:
         return None
-    return str(row["username"]), bool(row["is_active"]), int(row["session_epoch"])
+    return (
+        str(row["username"]),
+        bool(row["is_active"]),
+        int(row["session_epoch"]),
+        bool(row["is_admin"]),
+    )
 
 
 def _unauthorized(message: str, code: str = "AUTH_INVALID") -> ApiError:
@@ -209,10 +218,17 @@ def require_user(authorization: str | None = Header(default=None)) -> SessionUse
     # One primary-key lookup per request: a token stays valid only while the
     # account is active and its epoch still matches. A missing row means the
     # account was deleted, which is treated the same as deactivation.
-    username, is_active, session_epoch = session_identity(user.id) or ("", False, 0)
+    username, is_active, session_epoch, is_admin = session_identity(user.id) or (
+        "",
+        False,
+        0,
+        False,
+    )
     if not is_active:
         raise _unauthorized("This account is no longer active. Please sign in again.")
     if session_epoch != user.session_epoch:
         raise _unauthorized("Your session was signed out. Please sign in again.")
 
-    return replace(user, username=username, session_epoch=session_epoch)
+    return replace(
+        user, username=username, session_epoch=session_epoch, is_admin=is_admin
+    )
