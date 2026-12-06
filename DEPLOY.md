@@ -569,8 +569,10 @@ screen. Rolling it out to an existing deployment is four steps, all idempotent:
 cd backend; python scripts/migrate_signup.py --promote-admin <your-account>
 cd ..
 
-# 2. the qf_auth grants (re-running is safe; it also re-aligns the passwords)
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/cloud_setup.ps1
+# 2. the qf_auth grants on an existing deployment (re-running is safe)
+cd backend; python scripts/apply_signup_grants.py; cd ..
+#    A brand-new deployment gets the same account from the normal setup path:
+#    powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/cloud_setup.ps1
 
 # 3. the new environment variables, from deploy-secrets/vercel-backend-env.txt
 #    (DB_AUTH_USER/DB_AUTH_PASSWORD plus the SIGNUP_* and GLOBAL_LLM_DAILY_LIMIT values)
