@@ -4,6 +4,16 @@ Ask questions about your MySQL data in plain English. QueryFlow AI generates SQL
 guard that only allows read-only `SELECT`s, and shows the SQL it executed. Adding a record always
 requires an editable preview and an explicit **Confirm & Insert into MySQL** click.
 
+## Live Demo
+
+**[queryflow-frontend.vercel.app](https://queryflow-frontend.vercel.app)** — the app running against the
+hosted API ([`queryflow-api.vercel.app/api/health`](https://queryflow-api.vercel.app/api/health))
+and a managed MySQL database.
+
+Sign in, or use **Create an account** on the sign-in screen. Self-registered accounts are read-only
+(no inserts), get 20 questions per UTC day and share the demo dataset; the operator account keeps
+inserts and 100 questions a day.
+
 ## Stack
 
 - **Database:** MySQL 8 (tested against XAMPP MariaDB 10.4 — see the compatibility note below)
