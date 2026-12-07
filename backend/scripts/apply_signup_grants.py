@@ -23,61 +23,37 @@ import argparse
 import sys
 from pathlib import Path
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-REPO_ROOT = BACKEND_DIR.parent
-SECRETS = REPO_ROOT / "deploy-secrets"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import pymysql  # noqa: E402
 
-def read_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    if not path.is_file():
-        return values
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        values[key.strip()] = value.strip()
-    return values
+from cloud_admin import (  # noqa: E402
+    DEFAULT_ADMIN_ENV,
+    DEFAULT_RENDER_ENV,
+    connect_kwargs,
+    read_env,
+)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--admin-env", default=str(SECRETS / "admin.env"))
-    parser.add_argument("--render-env", default=str(SECRETS / "render-env.txt"))
+    parser.add_argument("--admin-env", default=str(DEFAULT_ADMIN_ENV))
+    parser.add_argument("--render-env", default=str(DEFAULT_RENDER_ENV))
     parser.add_argument("--database", default="queryflow")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    admin = read_env(Path(args.admin_env))
     render = read_env(Path(args.render_env))
-
-    missing = [
-        name
-        for name, value in (
-            ("admin.env: DB_HOST", admin.get("DB_HOST")),
-            ("admin.env: DB_PORT", admin.get("DB_PORT")),
-            ("admin.env: DB_ADMIN_USER", admin.get("DB_ADMIN_USER")),
-            ("admin.env: DB_ADMIN_PASSWORD", admin.get("DB_ADMIN_PASSWORD")),
-            ("render-env.txt: DB_AUTH_USER", render.get("DB_AUTH_USER")),
-            ("render-env.txt: DB_AUTH_PASSWORD", render.get("DB_AUTH_PASSWORD")),
+    user = render.get("DB_AUTH_USER", "")
+    password = render.get("DB_AUTH_PASSWORD", "")
+    if not user or not password:
+        print(
+            f"{args.render_env} is missing DB_AUTH_USER / DB_AUTH_PASSWORD",
+            file=sys.stderr,
         )
-        if not value
-    ]
-    if missing:
-        print("missing values:\n  " + "\n  ".join(missing), file=sys.stderr)
         return 1
 
-    user = render["DB_AUTH_USER"]
-    password = render["DB_AUTH_PASSWORD"]
     database = args.database
-
-    ca_rel = admin.get("CA_CERT_FILE", "")
-    ca_path = (REPO_ROOT / ca_rel) if ca_rel else None
-    if ca_rel and not ca_path.is_file():  # type: ignore[union-attr]
-        print(f"missing CA certificate: {ca_path}", file=sys.stderr)
-        return 1
-
     statements = [
         f"CREATE USER IF NOT EXISTS '{user}'@'%' IDENTIFIED BY '{password}'",
         f"ALTER USER '{user}'@'%' IDENTIFIED BY '{password}'",
@@ -90,28 +66,12 @@ def main() -> int:
         return 0
 
     try:
-        import pymysql
-    except ImportError:
-        print(
-            "pymysql is not installed; run this with backend/.venv/Scripts/python.exe",
-            file=sys.stderr,
-        )
+        admin_kwargs = connect_kwargs(args.admin_env, database)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
         return 1
 
-    connect_kwargs: dict = {
-        "host": admin["DB_HOST"],
-        "port": int(admin["DB_PORT"]),
-        "user": admin["DB_ADMIN_USER"],
-        "password": admin["DB_ADMIN_PASSWORD"],
-        "database": database,
-        "charset": "utf8mb4",
-        "connect_timeout": 20,
-        "autocommit": True,
-    }
-    if ca_path is not None:
-        connect_kwargs["ssl"] = {"ca": str(ca_path), "check_hostname": True}
-
-    admin_connection = pymysql.connect(**connect_kwargs)
+    admin_connection = pymysql.connect(**admin_kwargs)
     try:
         with admin_connection.cursor() as cursor:
             for statement in statements:
@@ -125,7 +85,7 @@ def main() -> int:
     for grant in grants:
         print(f"  {grant}")
 
-    auth_kwargs = dict(connect_kwargs)
+    auth_kwargs = dict(admin_kwargs)
     auth_kwargs.update(user=user, password=password)
     auth_connection = pymysql.connect(**auth_kwargs)
     try:
@@ -134,7 +94,10 @@ def main() -> int:
             print(f"  qf_auth can read app_users: {int(cursor.fetchone()[0])} rows")
             try:
                 cursor.execute("SELECT COUNT(*) FROM customers")
-                print("  ERROR: qf_auth can read customers — the grant is too broad", file=sys.stderr)
+                print(
+                    "  ERROR: qf_auth can read customers — the grant is too broad",
+                    file=sys.stderr,
+                )
                 return 1
             except pymysql.MySQLError:
                 print("  qf_auth cannot read customers (correct)")
