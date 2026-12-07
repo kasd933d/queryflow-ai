@@ -23,36 +23,30 @@ export default function SqlBlock({ sql, params = [], label = 'View Generated SQL
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="inline-flex items-center gap-1.5 rounded-lg text-xs font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+        className="qf-disclosure"
       >
-        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         {label}
       </button>
       {open && (
-        <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
-          <div className="flex items-center justify-between border-b border-slate-200 px-3 py-1.5 dark:border-slate-800">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">SQL</span>
+        <div className="qf-sql">
+          <div className="qf-sql-head">
+            <span className="qf-eyebrow">SQL</span>
             <button
               type="button"
               onClick={copy}
               aria-label="Copy SQL"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-200 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="qf-btn qf-btn--quiet qf-btn--sm h-6 min-h-0 gap-1 px-1.5 text-[10.5px]"
             >
-              {copied ? <Check size={12} /> : <Copy size={12} />}
+              {copied ? <Check size={11} /> : <Copy size={11} />}
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <pre className="overflow-x-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-xs text-slate-700 dark:text-slate-200">
-            {sql}
-          </pre>
+          <pre className="qf-sql-body">{sql}</pre>
           {params.length > 0 && (
-            <div className="border-t border-slate-200 px-3 py-2 dark:border-slate-800">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Parameters
-              </span>
-              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-600 dark:text-slate-300">
-                {JSON.stringify(params)}
-              </pre>
+            <div>
+              <span className="qf-eyebrow block px-3 pt-2">Parameters</span>
+              <pre className="qf-sql-params">{JSON.stringify(params)}</pre>
             </div>
           )}
         </div>

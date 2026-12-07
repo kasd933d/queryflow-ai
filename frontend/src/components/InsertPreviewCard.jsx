@@ -107,46 +107,51 @@ export default function InsertPreviewCard({ preview, onRefresh, onAskAgain }) {
   };
 
   return (
-    <div className="qf-card mt-3 overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-        <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-          Review new {preview.target_table} record
+    <div className="qf-card qf-card--flush mt-3.5 overflow-hidden">
+      <div
+        className="flex items-center gap-2 px-4 py-3"
+        style={{ borderBottom: '1px solid var(--qf-line-soft)' }}
+      >
+        <h3 className="text-[14px] font-medium">
+          Review new <span className="qf-mono">{preview.target_table}</span> record
         </h3>
         <span className="ml-auto">
           <Chip state={state} />
         </span>
       </div>
 
-      <div className="space-y-3 px-4 py-4">
+      <div className="space-y-3.5 px-4 py-4">
         {state === 'saved' && (
-          <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
+          <div
+            className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]"
+            style={{ background: 'var(--qf-ok-wash)', color: 'var(--qf-ok)' }}
+          >
             <CheckCircle2 size={14} />
             Inserted into {preview.target_table} — new ID #{insertedId}
           </div>
         )}
         {state === 'cancelled' && (
-          <div className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+          <div
+            className="rounded-lg px-3 py-2 text-[12px]"
+            style={{ background: 'var(--qf-sunken)', color: 'var(--qf-muted)' }}
+          >
             Nothing was written to MySQL.
           </div>
         )}
         {state === 'expired' && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:bg-rose-500/10 dark:text-rose-300">
+          <div className="qf-error-card flex flex-wrap items-center gap-2 !py-2 text-[12px]">
             <span>This preview is no longer valid. Ask again to get a fresh one.</span>
             {onAskAgain && (
-              <button
-                type="button"
-                onClick={onAskAgain}
-                className="inline-flex items-center gap-1 font-semibold underline"
-              >
-                <RotateCcw size={12} /> Ask again
+              <button type="button" onClick={onAskAgain} className="inline-flex items-center gap-1 font-semibold underline">
+                <RotateCcw size={11} /> Ask again
               </button>
             )}
           </div>
         )}
 
         {banner && !locked && (
-          <div className="flex items-start gap-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:bg-rose-500/10 dark:text-rose-300">
-            <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+          <div className="qf-error-card flex items-start gap-2 !py-2 text-[12px]">
+            <AlertTriangle size={13} className="mt-0.5 shrink-0" />
             <span>{banner}</span>
           </div>
         )}
@@ -158,16 +163,11 @@ export default function InsertPreviewCard({ preview, onRefresh, onAskAgain }) {
             const inputId = `insert-${field.column}`;
             return (
               <div key={field.column} className={field.read_only ? 'sm:col-span-2' : ''}>
-                <label
-                  htmlFor={inputId}
-                  className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300"
-                >
+                <label htmlFor={inputId} className="qf-label flex items-center gap-1.5">
                   {field.label}
-                  {field.required && <span className="text-rose-500">*</span>}
+                  {field.required && <span style={{ color: 'var(--qf-danger)' }}>*</span>}
                   {field.read_only && (
-                    <span className="rounded bg-slate-100 px-1 text-[10px] text-slate-500 dark:bg-slate-800">
-                      computed
-                    </span>
+                    <span className="qf-toggle-small normal-case tracking-normal">computed</span>
                   )}
                 </label>
 
@@ -177,7 +177,7 @@ export default function InsertPreviewCard({ preview, onRefresh, onAskAgain }) {
                     value={values[field.column] || ''}
                     disabled={locked || field.read_only}
                     onChange={(event) => setValue(field.column, event.target.value)}
-                    className="qf-input"
+                    className="qf-select w-full"
                   >
                     {field.options.map((option) => (
                       <option key={option} value={option}>
@@ -197,14 +197,17 @@ export default function InsertPreviewCard({ preview, onRefresh, onAskAgain }) {
                     aria-describedby={showError ? `${inputId}-error` : undefined}
                     onChange={(event) => setValue(field.column, event.target.value)}
                     onBlur={() => setTouched((current) => new Set(current).add(field.column))}
-                    className={`qf-input ${
-                      field.read_only ? 'bg-slate-100 text-slate-500 dark:bg-slate-800' : ''
-                    } ${showError ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/30' : ''}`}
+                    className="qf-input"
+                    style={
+                      showError
+                        ? { borderColor: 'var(--qf-danger)', boxShadow: '0 0 0 3px var(--qf-danger-wash)' }
+                        : undefined
+                    }
                   />
                 )}
 
                 {showError && (
-                  <p id={`${inputId}-error`} className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                  <p id={`${inputId}-error`} className="qf-field-error">
                     {error}
                   </p>
                 )}
@@ -217,28 +220,29 @@ export default function InsertPreviewCard({ preview, onRefresh, onAskAgain }) {
           type="button"
           onClick={() => setShowSql((current) => !current)}
           aria-expanded={showSql}
-          className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400"
+          className="qf-disclosure"
         >
-          {showSql ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {showSql ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           SQL preview
         </button>
         {showSql && (
-          <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
-            {preview.sql_preview}
-          </pre>
+          <pre className="qf-sql-body qf-sql">{preview.sql_preview}</pre>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/60">
-        <button type="button" onClick={confirm} disabled={!canSubmit} className="qf-button-primary">
-          {submitting && <Loader2 size={14} className="animate-spin" />}
+      <div
+        className="flex flex-wrap items-center gap-2 px-4 py-3"
+        style={{ borderTop: '1px solid var(--qf-line-soft)', background: 'var(--qf-bg)' }}
+      >
+        <button type="button" onClick={confirm} disabled={!canSubmit} className="qf-btn qf-btn--primary">
+          {submitting && <Loader2 size={13} className="qf-spin" />}
           Confirm &amp; Insert into MySQL
         </button>
-        <button type="button" onClick={cancel} disabled={locked || submitting} className="qf-button-secondary">
+        <button type="button" onClick={cancel} disabled={locked || submitting} className="qf-btn">
           Cancel
         </button>
         {!locked && Object.keys(clientErrors).length > 0 && (
-          <span className="text-[11px] text-slate-500">Fill the highlighted fields to continue.</span>
+          <span className="qf-stamp">Fill the highlighted fields to continue.</span>
         )}
       </div>
     </div>

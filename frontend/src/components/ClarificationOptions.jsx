@@ -15,11 +15,16 @@ export default function ClarificationOptions({ message, onChoose }) {
             disabled={disabled}
             onClick={() => onChoose(option)}
             aria-pressed={isChosen}
-            className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+            className="qf-pill disabled:cursor-not-allowed disabled:opacity-45"
+            style={
               isChosen
-                ? 'border-indigo-600 bg-indigo-600 text-white'
-                : 'border-slate-300 bg-white text-slate-700 hover:border-indigo-400 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500'
-            }`}
+                ? {
+                    color: 'var(--qf-primary-text)',
+                    background: 'var(--qf-primary-bg)',
+                    borderColor: 'var(--qf-primary-bg)',
+                  }
+                : undefined
+            }
           >
             {option}
           </button>

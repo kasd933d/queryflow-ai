@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Lock, Sparkles, UserPlus } from 'lucide-react';
+import { ArrowRight, Lock, UserPlus } from 'lucide-react';
+import SceneCanvas from './SceneCanvas.jsx';
 
 const USERNAME_RE = /^[A-Za-z0-9_]{3,30}$/;
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/;
@@ -25,11 +26,17 @@ export function validateRegistration({ username, email, password, confirm }) {
 
 function FieldError({ message }) {
   if (!message) return null;
-  return <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{message}</p>;
+  return <p className="qf-field-error">{message}</p>;
 }
 
-const inputClass =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+function Fact({ term, children }) {
+  return (
+    <div className="qf-fact">
+      <dt>{term}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
 
 export default function LoginScreen({ onLogin, onRegister }) {
   const [mode, setMode] = useState('login');
@@ -89,164 +96,201 @@ export default function LoginScreen({ onLogin, onRegister }) {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-slate-950">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-6 flex items-center gap-2">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
-            <Sparkles size={18} />
+    <div className="qf-login">
+      <SceneCanvas />
+
+      <div className="qf-login-inner">
+        <header className="qf-login-top">
+          <span className="qf-brand-mark" aria-hidden="true">
+            Q
           </span>
-          <div className="leading-tight">
-            <h1 className="text-base font-semibold text-slate-900 dark:text-white">QueryFlow AI</h1>
-            <p className="text-xs text-slate-500">
-              {isRegister ? 'Create an account · read-only demo' : 'Ask in English · read-only by design'}
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={submit} className="space-y-3" noValidate>
           <div>
-            <label
-              htmlFor="login-username"
-              className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300"
-            >
-              Username
-            </label>
-            <input
-              id="login-username"
-              name="username"
-              autoComplete="username"
-              autoFocus
-              value={username}
-              aria-invalid={Boolean(fieldErrors.username)}
-              onChange={(event) => setUsername(event.target.value)}
-              className={inputClass}
-            />
-            <FieldError message={fieldErrors.username} />
-          </div>
-
-          {isRegister && (
-            <div>
-              <label
-                htmlFor="register-email"
-                className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300"
-              >
-                Email <span className="font-normal text-slate-400">(optional)</span>
-              </label>
-              <input
-                id="register-email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                aria-invalid={Boolean(fieldErrors.email)}
-                onChange={(event) => setEmail(event.target.value)}
-                className={inputClass}
-              />
-              <FieldError message={fieldErrors.email} />
+            <div className="qf-brand-name">
+              QueryFlow<span>AI</span>
             </div>
-          )}
+            <div className="qf-brand-tag">Text to SQL · reviewed before it runs</div>
+          </div>
+          <span className="qf-eyebrow ml-auto hidden sm:inline">Read-only workspace</span>
+        </header>
 
-          <div>
-            <label
-              htmlFor="login-password"
-              className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300"
-            >
-              Password
-            </label>
-            <input
-              id="login-password"
-              name="password"
-              type="password"
-              autoComplete={isRegister ? 'new-password' : 'current-password'}
-              value={password}
-              aria-invalid={Boolean(fieldErrors.password)}
-              onChange={(event) => setPassword(event.target.value)}
-              className={inputClass}
-            />
-            {isRegister && !fieldErrors.password && (
-              <p className="mt-1 text-[11px] text-slate-400">At least {MIN_PASSWORD} characters.</p>
+        <main className="qf-login-main">
+          <section className="qf-login-copy">
+            <p className="qf-eyebrow">A quiet interface for loud data</p>
+            <h1 className="qf-login-title">
+              Ask your database
+              <br />a <em>question.</em>
+            </h1>
+            <p className="qf-login-lead">
+              Plain English in, reviewed SQL and real rows out. Every query is guarded, and
+              nothing is written until you confirm it yourself.
+            </p>
+
+            <dl className="qf-facts">
+              <Fact term="Reads">
+                Customers, products and orders, answered in one pass.
+              </Fact>
+              <Fact term="Writes">
+                Previewed field by field, then confirmed — or cancelled.
+              </Fact>
+              <Fact term="Guardrail">
+                SELECT only for visitors. Inserts stay with the workspace owner.
+              </Fact>
+            </dl>
+          </section>
+
+          <section className="qf-auth" aria-labelledby="auth-title">
+            <div className="qf-auth-head">
+              <div>
+                <h2 id="auth-title" className="qf-auth-title">
+                  {isRegister ? 'Create an account' : 'Welcome back'}
+                </h2>
+                <p className="qf-auth-sub">
+                  {isRegister
+                    ? 'Read-only access · email is optional.'
+                    : 'Sign in to continue to the workspace.'}
+                </p>
+              </div>
+              <span className="qf-chip">{isRegister ? 'New' : 'Secure'}</span>
+            </div>
+
+            <form onSubmit={submit} className="qf-auth-form" noValidate>
+              <div>
+                <label htmlFor="login-username" className="qf-label">
+                  Username
+                </label>
+                <input
+                  id="login-username"
+                  name="username"
+                  autoComplete="username"
+                  autoFocus
+                  value={username}
+                  aria-invalid={Boolean(fieldErrors.username)}
+                  onChange={(event) => setUsername(event.target.value)}
+                  className="qf-input"
+                />
+                <FieldError message={fieldErrors.username} />
+              </div>
+
+              {isRegister && (
+                <div>
+                  <label htmlFor="register-email" className="qf-label">
+                    Email
+                  </label>
+                  <input
+                    id="register-email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="Optional — never used to sign in"
+                    value={email}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    onChange={(event) => setEmail(event.target.value)}
+                    className="qf-input"
+                  />
+                  <FieldError message={fieldErrors.email} />
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="login-password" className="qf-label">
+                  Password
+                </label>
+                <input
+                  id="login-password"
+                  name="password"
+                  type="password"
+                  autoComplete={isRegister ? 'new-password' : 'current-password'}
+                  value={password}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="qf-input"
+                />
+                {isRegister && !fieldErrors.password && (
+                  <p className="qf-hint">At least {MIN_PASSWORD} characters.</p>
+                )}
+                <FieldError message={fieldErrors.password} />
+              </div>
+
+              {isRegister && (
+                <div>
+                  <label htmlFor="register-confirm" className="qf-label">
+                    Confirm password
+                  </label>
+                  <input
+                    id="register-confirm"
+                    name="confirm_password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirm}
+                    aria-invalid={Boolean(fieldErrors.confirm_password)}
+                    onChange={(event) => setConfirm(event.target.value)}
+                    className="qf-input"
+                  />
+                  <FieldError message={fieldErrors.confirm_password} />
+                </div>
+              )}
+
+              {isRegister && (
+                // Honeypot: hidden from people and screen readers, tempting to bots.
+                <div className="hidden" aria-hidden="true">
+                  <label htmlFor="register-website">Website</label>
+                  <input
+                    id="register-website"
+                    name="website"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={website}
+                    onChange={(event) => setWebsite(event.target.value)}
+                  />
+                </div>
+              )}
+
+              {error && (
+                <p role="alert" className="qf-alert">
+                  {error}
+                </p>
+              )}
+
+              <button type="submit" disabled={!canSubmit} className="qf-btn qf-btn--primary qf-btn--wide">
+                {isRegister ? <UserPlus size={14} /> : <Lock size={14} />}
+                {busy
+                  ? isRegister
+                    ? 'Creating account…'
+                    : 'Signing in…'
+                  : isRegister
+                    ? 'Create account'
+                    : 'Sign in'}
+                {!busy && <ArrowRight size={14} className="ml-auto opacity-70" />}
+              </button>
+            </form>
+
+            {onRegister && (
+              <p className="qf-auth-foot">
+                {isRegister ? 'Already have an account?' : 'New here?'}{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode(isRegister ? 'login' : 'register')}
+                  className="qf-link ml-1"
+                >
+                  {isRegister ? 'Sign in' : 'Create an account'}
+                </button>
+              </p>
             )}
-            <FieldError message={fieldErrors.password} />
-          </div>
 
-          {isRegister && (
-            <div>
-              <label
-                htmlFor="register-confirm"
-                className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300"
-              >
-                Confirm password
-              </label>
-              <input
-                id="register-confirm"
-                name="confirm_password"
-                type="password"
-                autoComplete="new-password"
-                value={confirm}
-                aria-invalid={Boolean(fieldErrors.confirm_password)}
-                onChange={(event) => setConfirm(event.target.value)}
-                className={inputClass}
-              />
-              <FieldError message={fieldErrors.confirm_password} />
-            </div>
-          )}
+            {!onRegister && (
+              <p className="qf-auth-foot">
+                Accounts are created by the operator with{' '}
+                <code className="qf-mono text-[11px]">scripts/create_user.py</code>.
+              </p>
+            )}
+          </section>
+        </main>
 
-          {isRegister && (
-            // Honeypot: hidden from people and screen readers, tempting to bots.
-            <div className="hidden" aria-hidden="true">
-              <label htmlFor="register-website">Website</label>
-              <input
-                id="register-website"
-                name="website"
-                tabIndex={-1}
-                autoComplete="off"
-                value={website}
-                onChange={(event) => setWebsite(event.target.value)}
-              />
-            </div>
-          )}
-
-          {error && (
-            <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-              {error}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {isRegister ? <UserPlus size={14} /> : <Lock size={14} />}
-            {busy
-              ? isRegister
-                ? 'Creating account…'
-                : 'Signing in…'
-              : isRegister
-                ? 'Create account'
-                : 'Sign in'}
-          </button>
-        </form>
-
-        {onRegister && (
-          <p className="mt-4 text-center text-xs text-slate-500">
-            {isRegister ? 'Already have an account?' : 'New here?'}{' '}
-            <button
-              type="button"
-              onClick={() => switchMode(isRegister ? 'login' : 'register')}
-              className="font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
-            >
-              {isRegister ? 'Sign in' : 'Create an account'}
-            </button>
-          </p>
-        )}
-
-        {!onRegister && (
-          <p className="mt-4 text-[11px] text-slate-500">
-            Accounts are created by the operator with{' '}
-            <code className="rounded bg-slate-100 px-1 py-0.5 dark:bg-slate-800">scripts/create_user.py</code>.
-          </p>
-        )}
+        <footer className="qf-login-foot">
+          <span>QueryFlow AI</span>
+          <span>Gemini · OpenAI · Groq</span>
+          <span>Preview → confirm → insert</span>
+        </footer>
       </div>
     </div>
   );

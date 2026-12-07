@@ -1,18 +1,18 @@
-import { Database, History, LogOut, Menu, Moon, RefreshCw, Sparkles, Sun } from 'lucide-react';
+import { Database, History, LogOut, Menu, Moon, RefreshCw, Sun } from 'lucide-react';
 
 function Disconnected({ onRetry }) {
   return (
-    <div className="flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400">
-      <span className="h-2 w-2 rounded-full bg-rose-500" aria-hidden="true" />
+    <span className="inline-flex items-center gap-2" style={{ color: 'var(--qf-danger)' }}>
+      <span className="qf-dot qf-dot--danger" aria-hidden="true" />
       <span>Disconnected</span>
       <button
         type="button"
         onClick={onRetry}
-        className="inline-flex items-center gap-1 rounded border border-rose-300 px-1.5 py-0.5 font-medium hover:bg-rose-50 dark:border-rose-500/40 dark:hover:bg-rose-500/10"
+        className="inline-flex items-center gap-1 underline underline-offset-2"
       >
-        <RefreshCw size={12} /> Retry
+        <RefreshCw size={11} /> Retry
       </button>
-    </div>
+    </span>
   );
 }
 
@@ -21,32 +21,32 @@ function ConnectionIndicator({ health, loading, error, onRetry }) {
 
   if (loading && !health) {
     return (
-      <div className="flex items-center gap-2 text-xs text-slate-500">
-        <span className="h-2 w-2 animate-pulse rounded-full bg-slate-400" aria-hidden="true" />
+      <span className="inline-flex items-center gap-2">
+        <span className="qf-dot qf-skeleton" aria-hidden="true" />
         <span>Checking MySQL…</span>
-      </div>
+      </span>
     );
   }
 
   if (health && health.database && health.database.connected) {
     const { name, latency_ms: latency } = health.database;
     return (
-      <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
-        <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+      <span className="inline-flex min-w-0 items-center gap-2">
+        <span className="qf-dot qf-dot--ok" aria-hidden="true" />
         <span className="truncate">
-          MySQL connected · {name}
+          MySQL · {name}
           {latency !== null && latency !== undefined ? ` · ${Math.round(latency)} ms` : ''}
         </span>
-      </div>
+      </span>
     );
   }
 
   if (health && health.status === 'degraded') {
     return (
-      <div className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
-        <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+      <span className="inline-flex items-center gap-2" style={{ color: 'var(--qf-warn)' }}>
+        <span className="qf-dot qf-dot--warn" aria-hidden="true" />
         <span>Degraded</span>
-      </div>
+      </span>
     );
   }
 
@@ -75,45 +75,47 @@ export default function Header({
   const models = activeProvider?.models || [];
 
   return (
-    <header className="z-30 flex h-14 items-center gap-2 border-b border-slate-200 bg-white px-3 dark:border-slate-800 dark:bg-slate-900 sm:gap-4 sm:px-4">
+    <header className="qf-header">
       <button
         type="button"
-        className="qf-icon-button lg:hidden"
+        className="qf-icon-btn lg:hidden"
         onClick={onToggleSidebar}
         aria-label="Open schema explorer"
       >
         <Menu size={18} />
       </button>
 
-      <div className="flex items-center gap-2">
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
-          <Sparkles size={16} />
+      <div className="qf-brand">
+        <span className="qf-brand-mark" aria-hidden="true">
+          Q
         </span>
-        <div className="leading-tight">
-          <div className="text-sm font-semibold text-slate-900 dark:text-white">QueryFlow AI</div>
-          <div className="hidden text-[11px] text-slate-500 sm:block">Ask in English · read-only by design</div>
+        <div className="min-w-0 leading-tight">
+          <div className="qf-brand-name">
+            QueryFlow<span>AI</span>
+          </div>
+          <div className="qf-brand-tag">Ask in English · read-only by design</div>
         </div>
       </div>
 
-      <div className="ml-1 hidden min-w-0 items-center gap-1.5 rounded-full border border-slate-200 px-2.5 py-1 dark:border-slate-800 md:flex">
-        <Database size={13} className="text-slate-400" aria-hidden="true" />
+      <div className="qf-status">
+        <Database size={11} aria-hidden="true" />
         <ConnectionIndicator
           health={health}
-          loading={healthLoading}
+          healthLoading={healthLoading}
           error={healthError}
           onRetry={onRetryHealth}
         />
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
-        <label className="sr-only" htmlFor="provider-select">
+      <div className="qf-header-actions">
+        <label className="qf-sr-only" htmlFor="provider-select">
           AI provider
         </label>
         <select
           id="provider-select"
           value={selection.provider || ''}
           onChange={(event) => onSelect({ provider: event.target.value, model: '' })}
-          className="max-w-[9rem] rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+          className="qf-select w-[8.5rem] min-w-0 sm:w-[8.5rem]"
         >
           {providers.map((provider) => (
             <option
@@ -128,14 +130,14 @@ export default function Header({
           ))}
         </select>
 
-        <label className="sr-only" htmlFor="model-select">
+        <label className="qf-sr-only" htmlFor="model-select">
           Model
         </label>
         <select
           id="model-select"
           value={selection.model || ''}
           onChange={(event) => onSelect({ provider: selection.provider, model: event.target.value })}
-          className="hidden max-w-[11rem] rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 sm:block"
+          className="qf-select hidden w-[10.5rem] sm:block"
         >
           {models.map((model) => (
             <option key={model} value={model}>
@@ -145,40 +147,44 @@ export default function Header({
         </select>
 
         {user?.username && (
-          <span className="hidden max-w-[8rem] truncate text-xs text-slate-600 dark:text-slate-300 sm:inline" title={user.username}>
+          <span
+            className="qf-mono hidden max-w-[9rem] truncate text-[11px] md:inline"
+            style={{ color: 'var(--qf-muted)' }}
+            title={user.username}
+          >
             {user.username}
           </span>
         )}
 
         <button
           type="button"
-          onClick={onSignOut}
-          className="qf-icon-button"
-          aria-label="Sign out"
-          title="Sign out"
-        >
-          <LogOut size={18} />
-        </button>
-
-        <button
-          type="button"
           onClick={onToggleTheme}
-          className="qf-icon-button"
+          className="qf-icon-btn"
           aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           title="Toggle theme"
         >
-          {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+          {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
         </button>
 
         <button
           type="button"
           onClick={onToggleAudit}
-          className={`qf-icon-button ${auditOpen ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300' : ''}`}
+          className="qf-icon-btn"
           aria-label="Toggle audit log"
           aria-pressed={auditOpen}
           title="Audit log"
         >
-          <History size={18} />
+          <History size={17} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="qf-icon-btn"
+          aria-label="Sign out"
+          title="Sign out"
+        >
+          <LogOut size={17} />
         </button>
       </div>
     </header>

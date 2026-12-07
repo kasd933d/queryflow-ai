@@ -16,15 +16,18 @@ function formatTime(value) {
 
 function LogEntry({ entry }) {
   return (
-    <li className="border-b border-slate-200 px-4 py-3 last:border-b-0 dark:border-slate-800">
+    <li
+      className="px-4 py-3"
+      style={{ borderBottom: '1px solid var(--qf-line-soft)' }}
+    >
       <div className="flex items-center gap-2">
-        <span className="text-[11px] text-slate-500">{formatTime(entry.created_at)}</span>
+        <span className="qf-stamp">{formatTime(entry.created_at)}</span>
         <IntentBadge intent={entry.intent_type} />
         <span className="ml-auto">
           <StatusBadge status={entry.execution_status} />
         </span>
       </div>
-      <p className="mt-1.5 line-clamp-3 text-xs text-slate-700 dark:text-slate-300" title={entry.user_prompt}>
+      <p className="qf-clamp-3 mt-1.5 text-[12.5px]" style={{ color: 'var(--qf-muted)' }} title={entry.user_prompt}>
         {entry.user_prompt}
       </p>
       {entry.generated_sql && <SqlBlock sql={entry.generated_sql} label="Generated SQL" />}
@@ -34,15 +37,18 @@ function LogEntry({ entry }) {
 
 export default function AuditPanel({ items, total, loading, error, onRefresh, onLoadMore, hasMore, onClose }) {
   return (
-    <div className="flex h-full flex-col bg-white dark:bg-slate-900">
-      <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Audit log</h2>
-        <span className="text-[11px] text-slate-500">{total} entries</span>
+    <div className="flex h-full flex-col" style={{ background: 'var(--qf-panel)' }}>
+      <div
+        className="flex items-center gap-2 px-4 py-3"
+        style={{ borderBottom: '1px solid var(--qf-line-soft)' }}
+      >
+        <h2 className="qf-section-title">Audit log</h2>
+        <span className="qf-stamp">{total} entries</span>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close audit log"
-          className="qf-icon-button ml-auto h-7 w-7"
+          className="qf-icon-btn ml-auto h-7 w-7"
         >
           <X size={14} />
         </button>
@@ -50,12 +56,12 @@ export default function AuditPanel({ items, total, loading, error, onRefresh, on
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {loading && items.length === 0 && (
-          <div className="flex items-center gap-2 px-4 py-6 text-xs text-slate-500">
-            <Loader2 size={14} className="animate-spin" /> Loading history…
+          <div className="flex items-center gap-2 px-4 py-6 text-[12px]" style={{ color: 'var(--qf-muted)' }}>
+            <Loader2 size={13} className="qf-spin" /> Loading history…
           </div>
         )}
         {error && (
-          <div className="m-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+          <div className="qf-error-card m-3 text-[12px]">
             <p>{error}</p>
             <button type="button" onClick={onRefresh} className="mt-1 font-semibold underline">
               Try again
@@ -63,9 +69,11 @@ export default function AuditPanel({ items, total, loading, error, onRefresh, on
           </div>
         )}
         {!loading && !error && items.length === 0 && (
-          <p className="px-4 py-6 text-xs text-slate-500">No actions recorded yet.</p>
+          <p className="px-4 py-6 text-[12px]" style={{ color: 'var(--qf-muted)' }}>
+            No actions recorded yet.
+          </p>
         )}
-        <ul>
+        <ul className="qf-list">
           {items.map((entry) => (
             <LogEntry key={entry.id} entry={entry} />
           ))}
@@ -76,9 +84,9 @@ export default function AuditPanel({ items, total, loading, error, onRefresh, on
               type="button"
               onClick={onLoadMore}
               disabled={loading}
-              className="qf-button-secondary w-full text-xs"
+              className="qf-btn qf-btn--sm w-full"
             >
-              {loading ? <Loader2 size={14} className="animate-spin" /> : null}
+              {loading ? <Loader2 size={13} className="qf-spin" /> : null}
               Load more
             </button>
           </div>

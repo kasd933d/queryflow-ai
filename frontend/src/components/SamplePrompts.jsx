@@ -15,14 +15,15 @@ const INSERT_PROMPTS = [
 function PromptGroup({ title, prompts, onSelect }) {
   return (
     <div>
-      <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</h3>
-      <ul className="mt-1.5 space-y-1">
+      <h3 className="qf-eyebrow px-2">{title}</h3>
+      <ul className="mt-1.5 space-y-0.5">
         {prompts.map((prompt) => (
           <li key={prompt}>
             <button
               type="button"
               onClick={() => onSelect(prompt)}
-              className="w-full rounded-lg px-2 py-1.5 text-left text-xs leading-snug text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700 dark:text-slate-300 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
+              className="w-full rounded-md px-2 py-1.5 text-left text-[12px] leading-snug transition-colors duration-150 hover:bg-[color:var(--qf-accent-wash)] hover:text-[color:var(--qf-accent)]"
+              style={{ color: 'var(--qf-muted)' }}
             >
               {prompt}
             </button>
@@ -35,9 +36,12 @@ function PromptGroup({ title, prompts, onSelect }) {
 
 export default function SamplePrompts({ onSelect }) {
   return (
-    <div className="space-y-4 border-t border-slate-200 px-3 py-4 dark:border-slate-800">
+    <div
+      className="space-y-4 px-2 py-4"
+      style={{ borderTop: '1px solid var(--qf-line-soft)' }}
+    >
       <PromptGroup title="Read" prompts={READ_PROMPTS} onSelect={onSelect} />
-      <PromptGroup title="Insert (needs confirmation)" prompts={INSERT_PROMPTS} onSelect={onSelect} />
+      <PromptGroup title="Insert · needs confirmation" prompts={INSERT_PROMPTS} onSelect={onSelect} />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Send } from 'lucide-react';
+import { ArrowUp, Loader2 } from 'lucide-react';
 
 const LIMIT = 2000;
 
@@ -22,10 +22,10 @@ export default function Composer({ onSend, disabled }) {
   };
 
   return (
-    <div className="border-t border-slate-200 bg-white px-3 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-4">
-      <div className="mx-auto flex max-w-3xl items-end gap-2">
-        <div className="relative flex-1">
-          <label htmlFor="composer" className="sr-only">
+    <div className="qf-composer">
+      <div className="qf-composer-inner">
+        <div className="qf-composer-field">
+          <label htmlFor="composer" className="qf-sr-only">
             Ask a question about your data
           </label>
           <textarea
@@ -43,9 +43,9 @@ export default function Composer({ onSend, disabled }) {
               }
             }}
             placeholder="Ask about customers, products or orders…"
-            className="qf-input max-h-40 resize-none pr-16"
+            className="qf-textarea"
           />
-          <span className="pointer-events-none absolute bottom-2 right-3 text-[10px] text-slate-400">
+          <span className="qf-counter">
             {text.length}/{LIMIT}
           </span>
         </div>
@@ -53,13 +53,13 @@ export default function Composer({ onSend, disabled }) {
           type="button"
           onClick={submit}
           disabled={disabled || !text.trim()}
-          className="qf-button-primary h-10 w-10 shrink-0 p-0"
+          className="qf-send"
           aria-label="Send message"
         >
-          {disabled ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+          {disabled ? <Loader2 size={16} className="qf-spin" /> : <ArrowUp size={17} />}
         </button>
       </div>
-      <p className="mx-auto mt-1.5 max-w-3xl text-[11px] text-slate-400">
+      <p className="qf-composer-hint">
         Enter to send · Shift+Enter for a new line · reads are never allowed to change data.
       </p>
     </div>

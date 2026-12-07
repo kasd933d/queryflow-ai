@@ -53,7 +53,7 @@ function Workspace({ user, onSignOut }) {
   }, []);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden">
+    <div className="qf-app">
       <Header
         health={health.health}
         healthLoading={health.loading}
@@ -71,27 +71,26 @@ function Workspace({ user, onSignOut }) {
         onSignOut={onSignOut}
       />
 
-      <div className="flex min-h-0 flex-1">
+      <div className="qf-body">
         {sidebarOpen && (
-          <div
-            className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
+          <button
+            type="button"
+            className="qf-overlay lg:hidden"
             onClick={() => setSidebarOpen(false)}
-            aria-hidden="true"
+            aria-label="Close schema explorer"
           />
         )}
 
         <aside
-          className={`${
-            sidebarOpen ? 'fixed inset-y-14 left-0 z-40 flex w-[300px]' : 'hidden'
-          } min-h-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:static lg:z-auto lg:flex lg:w-[300px] lg:shrink-0`}
+          className={sidebarOpen ? 'qf-side qf-side--sheet' : 'qf-side hidden lg:flex'}
           aria-label="Schema explorer and sample prompts"
         >
-          <div className="flex items-center justify-between px-4 pt-3 lg:hidden">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Explore</span>
+          <div className="flex items-center justify-between px-3 pb-1 pt-3 lg:hidden">
+            <span className="qf-eyebrow">Explore</span>
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
-              className="qf-icon-button h-8 w-8"
+              className="qf-icon-btn h-8 w-8"
               aria-label="Close schema explorer"
             >
               <X size={16} />
@@ -108,7 +107,7 @@ function Workspace({ user, onSignOut }) {
           </div>
         </aside>
 
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <main className="qf-main">
           <ChatWorkspace
             messages={chat.messages}
             isSending={chat.isSending}
@@ -124,7 +123,7 @@ function Workspace({ user, onSignOut }) {
 
         {auditOpen && (
           <aside
-            className="fixed inset-x-0 bottom-0 z-40 max-h-[70vh] rounded-t-2xl border-t border-slate-200 shadow-2xl dark:border-slate-800 lg:static lg:inset-auto lg:z-auto lg:max-h-none lg:w-[340px] lg:shrink-0 lg:rounded-none lg:border-l lg:border-t-0 lg:shadow-none"
+            className="qf-audit fixed inset-x-0 bottom-0 z-40 max-h-[70vh] w-full rounded-t-2xl border-t border-[color:var(--qf-line)] lg:static lg:inset-auto lg:z-auto lg:max-h-none lg:w-[344px] lg:rounded-none lg:border-t-0"
             aria-label="Audit log"
           >
             <AuditPanel

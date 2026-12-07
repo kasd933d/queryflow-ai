@@ -8,6 +8,31 @@
       name="description"
       content="Ask questions in plain English, review the generated SQL, and add records only after you confirm."
     />
+    <meta name="theme-color" content="#0c0e0d" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      // Set the theme class before the first paint so a dark-mode reload never
+      // flashes a light page. useTheme keeps it in sync afterwards.
+      (function () {
+        try {
+          var stored = localStorage.getItem('queryflow-theme');
+          var dark =
+            stored === 'dark' ||
+            (!stored &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.documentElement.classList.add('dark');
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        } catch (error) {
+          /* storage disabled: the default light theme still renders */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
